@@ -1,6 +1,14 @@
 from datetime import UTC, datetime
 
-from app.retrieval import chunk_text, rank_evidence, tokenize
+from app.retrieval import (
+    authority_score,
+    chunk_text,
+    cosine_rank,
+    freshness_score,
+    rank_evidence,
+    reciprocal_rank_fusion,
+    tokenize,
+)
 from app.schemas import PageDocument
 
 
@@ -40,3 +48,12 @@ def test_chunk_text_splits_a_long_paragraph() -> None:
 
     assert len(chunks) == 3
     assert all(len(chunk) <= 800 for chunk in chunks)
+
+
+def test_rrf_authority_and_freshness_are_deterministic() -> None:
+    fused = reciprocal_rank_fusion([[1, 2], [2, 1]])
+
+    assert fused[1] == fused[2]
+    assert authority_score("https://docs.example.com/page") > authority_score("https://blog.example.com/page")
+    assert freshness_score(datetime.now(UTC)) > freshness_score(datetime(2020, 1, 1, tzinfo=UTC))
+    assert cosine_rank([1.0, 0.0], [[0.0, 1.0], [2.0, 0.0]]) == [1, 0]
