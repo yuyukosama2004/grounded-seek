@@ -12,7 +12,11 @@ from pydantic import BaseModel
 from app.config import get_settings
 from app.ollama import OllamaClient
 from app.providers.searxng import SearXNGProvider
+from app.readers.github_reader import GithubReader
 from app.readers.http_reader import HttpReader
+from app.readers.pdf_reader import PdfReader
+from app.readers.playwright_reader import PlaywrightReader
+from app.readers.router import ReaderRouter
 from app.runs import RunManager, RunQueueFullError
 from app.schemas import (
     RunCreatedResponse,
@@ -36,11 +40,26 @@ def get_research_service() -> ResearchService:
     return ResearchService(
         settings=settings,
         provider=SearXNGProvider(settings.searxng_base_url),
-        reader=HttpReader(
-            timeout=settings.fetch_timeout_seconds,
-            max_response_bytes=settings.max_response_bytes,
-            max_page_chars=settings.max_page_chars,
-            trusted_proxy_fake_ip_cidr=settings.trusted_proxy_fake_ip_cidr or None,
+        reader=ReaderRouter(
+            HttpReader(
+                timeout=settings.fetch_timeout_seconds,
+                max_response_bytes=settings.max_response_bytes,
+                max_page_chars=settings.max_page_chars,
+                trusted_proxy_fake_ip_cidr=settings.trusted_proxy_fake_ip_cidr or None,
+            ),
+            PdfReader(
+                timeout=settings.fetch_timeout_seconds,
+                max_response_bytes=settings.max_response_bytes,
+                max_page_chars=settings.max_page_chars,
+                max_pdf_pages=settings.max_pdf_pages,
+            ),
+            GithubReader(timeout=settings.fetch_timeout_seconds),
+            PlaywrightReader(
+                timeout=settings.fetch_timeout_seconds,
+                max_page_chars=settings.max_page_chars,
+            )
+            if settings.enable_playwright
+            else None,
         ),
         repository=SqliteRepository(settings.database_path),
         ollama=OllamaClient(settings.ollama_base_url, settings.ollama_chat_model),

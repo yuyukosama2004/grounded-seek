@@ -26,9 +26,12 @@ class Settings(BaseSettings):
     max_total_content_chars: int = Field(default=80_000, ge=1)
     max_response_bytes: int = Field(default=3_000_000, ge=1)
     max_page_chars: int = Field(default=50_000, ge=1)
+    max_pdf_pages: int = Field(default=20, ge=1)
     fetch_timeout_seconds: float = 15.0
     cache_search_ttl_seconds: int = 1_800
+    cache_page_ttl_seconds: int = 86_400
     trusted_proxy_fake_ip_cidr: str | None = None
+    enable_playwright: bool = False
 
 
 @lru_cache
