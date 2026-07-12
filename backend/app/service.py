@@ -175,6 +175,7 @@ class ResearchService:
     ) -> SearchAnswerResponse:
         evidence = await self.repository.get_evidence(run_id, evidence_ids)
         warnings.extend(evidence_sufficiency_warnings(evidence))
+        warnings.extend(conflict_warnings(evidence))
         answer = await self._generate_answer(question, evidence)
         warnings.extend(citation_warnings(answer, evidence))
         if complete_run:
@@ -247,6 +248,18 @@ def citation_warnings(answer: str, evidence: Iterable) -> list[str]:
 def evidence_sufficiency_warnings(evidence: Iterable) -> list[str]:
     if len({item.source_id for item in evidence}) < 2:
         return ["Evidence comes from a single source; treat the conclusion as provisional."]
+    return []
+
+
+def conflict_warnings(evidence: Iterable) -> list[str]:
+    quotes = [item.quote.lower() for item in evidence]
+    if any(" not " in f" {quote} " or "不支持" in quote for quote in quotes) and any(
+        " supported " in f" {quote} " or "支持" in quote for quote in quotes
+    ):
+        return [
+            "Sources contain potentially conflicting statements; "
+            "the answer should state uncertainty."
+        ]
     return []
 
 
