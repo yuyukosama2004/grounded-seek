@@ -19,6 +19,12 @@ class ExtractionError(ReaderError):
     """Raised when a page does not contain enough extractable text."""
 
 
+class UnsupportedContentType(ReaderError):
+    def __init__(self, content_type: str) -> None:
+        super().__init__(f"unsupported response content type: {content_type or 'unknown'}")
+        self.content_type = content_type
+
+
 URLValidator = Callable[[str], Awaitable[None]]
 
 
@@ -67,7 +73,7 @@ class HttpReader:
                         response.raise_for_status()
                         content_type = response.headers.get("content-type", "").lower()
                         if "html" not in content_type:
-                            raise ReaderError("response is not an HTML document")
+                            raise UnsupportedContentType(content_type)
                         html = await self._read_limited(response)
                 except URLBlockedError:
                     raise

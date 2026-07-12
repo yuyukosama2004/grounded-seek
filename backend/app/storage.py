@@ -289,6 +289,35 @@ class SqliteRepository:
             )
             await database.commit()
 
+    async def get_cached_document(self, source_id: str, *, ttl_seconds: int) -> PageDocument | None:
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(
+                """
+                SELECT document_versions.id, sources.title, sources.canonical_url,
+                       document_versions.content, document_versions.fetched_at,
+                       document_versions.content_hash
+                FROM document_versions
+                JOIN sources ON sources.id = document_versions.source_id
+                WHERE document_versions.source_id = ?
+                ORDER BY document_versions.fetched_at DESC LIMIT 1
+                """,
+                (source_id,),
+            )
+            row = await cursor.fetchone()
+        expires_at = datetime.now(UTC) - timedelta(seconds=ttl_seconds)
+        if row is None or datetime.fromisoformat(row[4]) <= expires_at:
+            return None
+        return PageDocument(
+            document_id=row[0],
+            source_id=source_id,
+            title=row[1],
+            url=row[2],
+            canonical_url=row[2],
+            content=row[3],
+            fetched_at=row[4],
+            content_hash=row[5],
+        )
+
     async def save_evidence(self, run_id: str, evidence: list[Evidence]) -> None:
         async with aiosqlite.connect(self.database_path) as database:
             await database.execute("PRAGMA foreign_keys = ON")

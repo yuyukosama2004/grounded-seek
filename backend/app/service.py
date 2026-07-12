@@ -191,8 +191,13 @@ class ResearchService:
         seen_hashes: set[str] = set()
         for hit in hits:
             try:
-                async with self._fetch_slots:
-                    document = await self.reader.fetch(hit)
+                document = await self.repository.get_cached_document(
+                    hit.source_id,
+                    ttl_seconds=self.settings.cache_page_ttl_seconds,
+                )
+                if document is None:
+                    async with self._fetch_slots:
+                        document = await self.reader.fetch(hit)
             except URLBlockedError:
                 warnings.append(f"Blocked unsafe URL from {hit.title}.")
                 continue
