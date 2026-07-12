@@ -51,7 +51,7 @@ class ImmediateService:
         question: str,
         document_ids: list[str],
     ) -> list[str]:
-        return ["E1"]
+        return ["E1", "E2"]
 
     async def synthesize_answer(
         self,

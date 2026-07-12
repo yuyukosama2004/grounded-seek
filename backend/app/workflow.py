@@ -19,6 +19,7 @@ class ResearchState(TypedDict, total=False):
     search_hit_ids: list[str]
     document_ids: list[str]
     evidence_ids: list[str]
+    enough_evidence: bool
     warnings: list[str]
     search_round: int
     max_search_rounds: int
@@ -97,11 +98,16 @@ def build_research_workflow(
         if max_total_queries < 1:
             raise RuntimeError("QUERY_LIMIT_REACHED")
         query, warnings = await operations.prepare_query(state["normalized_question"])
-        return {"queries": [query], "warnings": [*state["warnings"], *warnings]}
+        queries = [*state.get("queries", []), query]
+        return {
+            "queries": queries,
+            "search_round": len(queries),
+            "warnings": [*state["warnings"], *warnings],
+        }
 
     async def search_sources(state: ResearchState) -> ResearchState:
         await emit_node("search_sources")
-        source_ids = await operations.search_sources(state["queries"][0], state["allowed_domains"])
+        source_ids = await operations.search_sources(state["queries"][-1], state["allowed_domains"])
         return {"search_hit_ids": source_ids}
 
     async def fetch_documents(state: ResearchState) -> ResearchState:
@@ -116,7 +122,16 @@ def build_research_workflow(
         evidence_ids = await operations.build_evidence(
             state["run_id"], state["normalized_question"], state["document_ids"]
         )
-        return {"evidence_ids": evidence_ids}
+        return {"evidence_ids": evidence_ids, "enough_evidence": len(evidence_ids) >= 2}
+
+    def after_evidence(state: ResearchState) -> str:
+        if (
+            not state["enough_evidence"]
+            and state["search_round"] < state["max_search_rounds"]
+            and len(state["queries"]) < max_total_queries
+        ):
+            return "generate_queries"
+        return "answer"
 
     async def answer(state: ResearchState) -> ResearchState:
         await emit_node("answer")
@@ -146,6 +161,6 @@ def build_research_workflow(
     graph.add_edge("generate_queries", "search_sources")
     graph.add_edge("search_sources", "fetch_documents")
     graph.add_edge("fetch_documents", "build_evidence")
-    graph.add_edge("build_evidence", "answer")
+    graph.add_conditional_edges("build_evidence", after_evidence)
     graph.add_edge("answer", END)
     return graph.compile()
