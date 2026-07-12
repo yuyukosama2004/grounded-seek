@@ -5,7 +5,8 @@ from pathlib import Path
 
 import aiosqlite
 
-from app.schemas import Evidence, PageDocument, SearchHit
+from app.readers.safe_url import canonicalize_url
+from app.schemas import Evidence, PageDocument, RunEvent, RunStatusResponse, SearchHit
 
 
 class SqliteRepository:
@@ -61,6 +62,15 @@ class SqliteRepository:
                     FOREIGN KEY(document_id) REFERENCES document_versions(id),
                     FOREIGN KEY(source_id) REFERENCES sources(id)
                 );
+                CREATE TABLE IF NOT EXISTS run_events (
+                    run_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    event TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(run_id, sequence),
+                    FOREIGN KEY(run_id) REFERENCES runs(id)
+                );
                 """
             )
             await database.commit()
@@ -70,6 +80,91 @@ class SqliteRepository:
             "INSERT INTO runs (id, question, status, created_at) VALUES (?, ?, ?, ?)",
             (run_id, question, "running", _utc_now()),
         )
+
+    async def create_queued_run(self, run_id: str, question: str) -> None:
+        await self._execute(
+            "INSERT INTO runs (id, question, status, created_at) VALUES (?, ?, ?, ?)",
+            (run_id, question, "queued", _utc_now()),
+        )
+        await self.append_event(run_id, "run.created", {"status": "queued"})
+
+    async def get_run(self, run_id: str) -> RunStatusResponse | None:
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(
+                "SELECT id, status, answer, warnings_json FROM runs WHERE id = ?", (run_id,)
+            )
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return RunStatusResponse(
+            run_id=row[0], status=row[1], answer=row[2], warnings=json.loads(row[3])
+        )
+
+    async def set_run_status(self, run_id: str, status: str) -> None:
+        await self._execute("UPDATE runs SET status = ? WHERE id = ?", (status, run_id))
+
+    async def count_runs(self, status: str) -> int:
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute("SELECT COUNT(*) FROM runs WHERE status = ?", (status,))
+            return (await cursor.fetchone())[0]
+
+    async def fail_interrupted_runs(self) -> list[str]:
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(
+                "SELECT id FROM runs WHERE status IN ('queued', 'running', 'cancelling')"
+            )
+            run_ids = [row[0] for row in await cursor.fetchall()]
+            if run_ids:
+                await database.execute(
+                    """
+                    UPDATE runs
+                    SET status = ?, warnings_json = ?, completed_at = ?
+                    WHERE status IN ('queued', 'running', 'cancelling')
+                    """,
+                    (
+                        "failed",
+                        json.dumps(["Run interrupted by process restart."]),
+                        _utc_now(),
+                    ),
+                )
+                await database.commit()
+        for run_id in run_ids:
+            await self.append_event(run_id, "run.failed", {"code": "RUN_INTERRUPTED"})
+        return run_ids
+
+    async def append_event(self, run_id: str, event: str, data: dict[str, object]) -> RunEvent:
+        async with aiosqlite.connect(self.database_path) as database:
+            await database.execute("PRAGMA foreign_keys = ON")
+            await database.execute("BEGIN IMMEDIATE")
+            cursor = await database.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM run_events WHERE run_id = ?", (run_id,)
+            )
+            sequence = (await cursor.fetchone())[0]
+            created_at = _utc_now()
+            await database.execute(
+                "INSERT INTO run_events VALUES (?, ?, ?, ?, ?)",
+                (run_id, sequence, event, json.dumps(data, ensure_ascii=False), created_at),
+            )
+            await database.commit()
+        return RunEvent(
+            sequence=sequence,
+            event=event,
+            data=data,
+            created_at=datetime.fromisoformat(created_at),
+        )
+
+    async def list_events(self, run_id: str, after_sequence: int = 0) -> list[RunEvent]:
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(
+                """SELECT sequence, event, data_json, created_at FROM run_events
+                WHERE run_id = ? AND sequence > ? ORDER BY sequence""",
+                (run_id, after_sequence),
+            )
+            rows = await cursor.fetchall()
+        return [
+            RunEvent(sequence=row[0], event=row[1], data=json.loads(row[2]), created_at=row[3])
+            for row in rows
+        ]
 
     async def complete_run(self, run_id: str, answer: str, warnings: list[str]) -> None:
         await self._execute(
@@ -109,6 +204,39 @@ class SqliteRepository:
             await self._execute("DELETE FROM search_cache WHERE cache_key = ?", (cache_key,))
             return None
         return [SearchHit.model_validate(hit) for hit in json.loads(row[0])]
+
+    async def save_search_hits(self, hits: list[SearchHit]) -> None:
+        async with aiosqlite.connect(self.database_path) as database:
+            await database.execute("PRAGMA foreign_keys = ON")
+            await database.executemany(
+                """
+                INSERT INTO sources (id, canonical_url, title)
+                VALUES (?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    canonical_url = excluded.canonical_url,
+                    title = excluded.title
+                """,
+                [(hit.source_id, canonicalize_url(hit.url), hit.title) for hit in hits],
+            )
+            await database.commit()
+
+    async def get_search_hits(self, source_ids: list[str]) -> list[SearchHit]:
+        if not source_ids:
+            return []
+        placeholders = ", ".join("?" for _ in source_ids)
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(
+                f"SELECT id, title, canonical_url FROM sources WHERE id IN ({placeholders})",
+                source_ids,
+            )
+            rows = await cursor.fetchall()
+        hits = {
+            row[0]: SearchHit(
+                source_id=row[0], title=row[1], url=row[2], provider="persisted-search"
+            )
+            for row in rows
+        }
+        return [hits[source_id] for source_id in source_ids if source_id in hits]
 
     async def put_search_cache(
         self,
@@ -184,6 +312,69 @@ class SqliteRepository:
                 ],
             )
             await database.commit()
+
+    async def get_documents(self, document_ids: list[str]) -> list[PageDocument]:
+        if not document_ids:
+            return []
+        placeholders = ", ".join("?" for _ in document_ids)
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(
+                f"""
+                SELECT document_versions.id, document_versions.source_id, sources.title,
+                       sources.canonical_url, document_versions.content,
+                       document_versions.fetched_at, document_versions.content_hash
+                FROM document_versions
+                JOIN sources ON sources.id = document_versions.source_id
+                WHERE document_versions.id IN ({placeholders})
+                """,
+                document_ids,
+            )
+            rows = await cursor.fetchall()
+        documents = {
+            row[0]: PageDocument(
+                document_id=row[0],
+                source_id=row[1],
+                title=row[2],
+                url=row[3],
+                canonical_url=row[3],
+                content=row[4],
+                fetched_at=row[5],
+                content_hash=row[6],
+            )
+            for row in rows
+        }
+        return [documents[document_id] for document_id in document_ids if document_id in documents]
+
+    async def get_evidence(self, run_id: str, evidence_ids: list[str]) -> list[Evidence]:
+        if not evidence_ids:
+            return []
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(
+                """
+                SELECT evidence.id, evidence.document_id, evidence.source_id, sources.title,
+                       sources.canonical_url, evidence.quote, evidence.chunk_index,
+                       evidence.relevance_score
+                FROM evidence
+                JOIN sources ON sources.id = evidence.source_id
+                WHERE evidence.run_id = ?
+                """,
+                (run_id,),
+            )
+            rows = await cursor.fetchall()
+        evidence = {
+            row[0].removeprefix(f"{run_id}-"): Evidence(
+                evidence_id=row[0].removeprefix(f"{run_id}-"),
+                document_id=row[1],
+                source_id=row[2],
+                title=row[3],
+                url=row[4],
+                quote=row[5],
+                chunk_index=row[6],
+                relevance_score=row[7],
+            )
+            for row in rows
+        }
+        return [evidence[evidence_id] for evidence_id in evidence_ids if evidence_id in evidence]
 
     async def _execute(self, query: str, values: tuple[object, ...]) -> None:
         async with aiosqlite.connect(self.database_path) as database:

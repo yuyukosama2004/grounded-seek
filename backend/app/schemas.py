@@ -54,3 +54,22 @@ class SearchAnswerResponse(BaseModel):
     sources: list[SourceCard]
     warnings: list[str]
     elapsed_ms: int
+
+
+class RunStatusResponse(BaseModel):
+    run_id: str
+    status: Literal["queued", "running", "completed", "failed", "cancelling", "cancelled"]
+    answer: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
+class RunCreatedResponse(BaseModel):
+    run_id: str
+    status: Literal["queued"]
+
+
+class RunEvent(BaseModel):
+    sequence: int
+    event: str
+    data: dict[str, object] = Field(default_factory=dict)
+    created_at: datetime

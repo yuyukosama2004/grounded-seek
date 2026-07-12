@@ -1,3 +1,5 @@
+import asyncio
+import hashlib
 import time
 import uuid
 from collections.abc import Iterable
@@ -56,55 +58,125 @@ class ResearchService:
         self.reader = reader
         self.repository = repository
         self.ollama = ollama
+        self._llm_slots = asyncio.Semaphore(settings.max_concurrent_llm_calls)
+        self._search_slots = asyncio.Semaphore(settings.max_concurrent_search_requests)
+        self._fetch_slots = asyncio.Semaphore(settings.max_concurrent_fetches)
 
-    async def answer(self, request: SearchAnswerRequest) -> SearchAnswerResponse:
+    async def answer(
+        self,
+        request: SearchAnswerRequest,
+        *,
+        run_id: str | None = None,
+    ) -> SearchAnswerResponse:
         started = time.perf_counter()
-        run_id = uuid.uuid4().hex
+        run_id = run_id or uuid.uuid4().hex
         warnings: list[str] = []
         await self.repository.initialize()
-        await self.repository.create_run(run_id, request.question)
+        if await self.repository.get_run(run_id) is None:
+            await self.repository.create_run(run_id, request.question)
+        else:
+            await self.repository.set_run_status(run_id, "running")
         try:
-            query = await self._generate_query(request.question)
-            if not _is_usable_query(query, request.question):
-                query = request.question
-                warnings.append(INVALID_QUERY_WARNING)
-            hits = await self.repository.get_search_cache(
-                query,
-                allowed_domains=request.allowed_domains,
+            query, query_warnings = await self.prepare_query(request.question)
+            warnings.extend(query_warnings)
+            source_ids = await self.search_sources(query, request.allowed_domains)
+            document_ids = await self.fetch_sources(run_id, source_ids, warnings)
+            evidence_ids = await self.build_evidence(run_id, request.question, document_ids)
+            return await self.synthesize_answer(
+                run_id,
+                request.question,
+                evidence_ids,
+                warnings,
+                started,
             )
-            if hits is None:
-                hits = await self._search(query)
-                hits = _prioritize_allowed_domains(hits, request.allowed_domains)
-                await self.repository.put_search_cache(
-                    query,
-                    hits,
-                    ttl_seconds=self.settings.cache_search_ttl_seconds,
-                    allowed_domains=request.allowed_domains,
-                )
-            if not hits:
-                raise SearchEmptyError("No search results were returned.")
-
-            documents = await self._fetch_documents(hits[: self.settings.max_fetch_pages], warnings)
-            if not documents:
-                message = _failure_message("No static webpage could be read.", warnings)
-                raise InsufficientEvidenceError(message)
-            for document in documents:
-                await self.repository.save_document(document)
-
-            evidence = rank_evidence(request.question, documents)
-            if not evidence:
-                raise InsufficientEvidenceError(
-                    "No relevant evidence could be extracted from webpages."
-                )
-            await self.repository.save_evidence(run_id, evidence)
-
-            answer = await self._generate_answer(request.question, evidence)
-            await self.repository.complete_run(run_id, answer, warnings)
         except ResearchError as exc:
             await self.repository.fail_run(run_id, warnings or [str(exc)])
             raise
 
-        elapsed_ms = int((time.perf_counter() - started) * 1_000)
+    async def generate_query(self, question: str) -> str:
+        try:
+            async with self._llm_slots:
+                return await self.ollama.generate_query(question)
+        except OllamaError as exc:
+            raise ModelUnavailableError(
+                "The local Ollama model is unavailable for query generation."
+            ) from exc
+
+    async def prepare_query(self, question: str) -> tuple[str, list[str]]:
+        query = await self.generate_query(question)
+        if _is_usable_query(query, question):
+            return query, []
+        return question, [INVALID_QUERY_WARNING]
+
+    async def search_sources(self, query: str, allowed_domains: list[str]) -> list[str]:
+        hits = await self.repository.get_search_cache(query, allowed_domains=allowed_domains)
+        if hits is None:
+            try:
+                async with self._search_slots:
+                    hits = await self.provider.search(
+                        query,
+                        max_results=self.settings.max_search_results_per_query,
+                    )
+            except SearchProviderError as exc:
+                raise SearchUnavailableError("SearXNG is unavailable.") from exc
+            hits = _prioritize_allowed_domains(hits, allowed_domains)
+            await self.repository.put_search_cache(
+                query,
+                hits,
+                ttl_seconds=self.settings.cache_search_ttl_seconds,
+                allowed_domains=allowed_domains,
+            )
+        if not hits:
+            raise SearchEmptyError("No search results were returned.")
+        await self.repository.save_search_hits(hits)
+        return [hit.source_id for hit in hits]
+
+    async def fetch_sources(
+        self,
+        run_id: str,
+        source_ids: list[str],
+        warnings: list[str],
+    ) -> list[str]:
+        hits = await self.repository.get_search_hits(source_ids[: self.settings.max_fetch_pages])
+        documents = await self._fetch_documents(hits, warnings)
+        documents = _limit_total_content(documents, self.settings.max_total_content_chars)
+        if not documents:
+            message = _failure_message("No static webpage could be read.", warnings)
+            raise InsufficientEvidenceError(message)
+        for document in documents:
+            await self.repository.save_document(document)
+        return [document.document_id for document in documents]
+
+    async def build_evidence(
+        self,
+        run_id: str,
+        question: str,
+        document_ids: list[str],
+    ) -> list[str]:
+        documents = await self.repository.get_documents(document_ids)
+        evidence = rank_evidence(question, documents)
+        if not evidence:
+            raise InsufficientEvidenceError(
+                "No relevant evidence could be extracted from webpages."
+            )
+        await self.repository.save_evidence(run_id, evidence)
+        return [item.evidence_id for item in evidence]
+
+    async def synthesize_answer(
+        self,
+        run_id: str,
+        question: str,
+        evidence_ids: list[str],
+        warnings: list[str],
+        started: float | None = None,
+        *,
+        complete_run: bool = True,
+    ) -> SearchAnswerResponse:
+        evidence = await self.repository.get_evidence(run_id, evidence_ids)
+        answer = await self._generate_answer(question, evidence)
+        if complete_run:
+            await self.repository.complete_run(run_id, answer, warnings)
+        elapsed_ms = int((time.perf_counter() - (started or time.perf_counter())) * 1_000)
         return SearchAnswerResponse(
             run_id=run_id,
             status="completed",
@@ -114,29 +186,13 @@ class ResearchService:
             elapsed_ms=elapsed_ms,
         )
 
-    async def _generate_query(self, question: str) -> str:
-        try:
-            return await self.ollama.generate_query(question)
-        except OllamaError as exc:
-            raise ModelUnavailableError(
-                "The local Ollama model is unavailable for query generation."
-            ) from exc
-
-    async def _search(self, query: str):
-        try:
-            return await self.provider.search(
-                query,
-                max_results=self.settings.max_search_results_per_query,
-            )
-        except SearchProviderError as exc:
-            raise SearchUnavailableError("SearXNG is unavailable.") from exc
-
     async def _fetch_documents(self, hits, warnings: list[str]) -> list[PageDocument]:
         documents: list[PageDocument] = []
         seen_hashes: set[str] = set()
         for hit in hits:
             try:
-                document = await self.reader.fetch(hit)
+                async with self._fetch_slots:
+                    document = await self.reader.fetch(hit)
             except URLBlockedError:
                 warnings.append(f"Blocked unsafe URL from {hit.title}.")
                 continue
@@ -150,7 +206,8 @@ class ResearchService:
 
     async def _generate_answer(self, question: str, evidence: Iterable) -> str:
         try:
-            return await self.ollama.generate_answer(question, evidence)
+            async with self._llm_slots:
+                return await self.ollama.generate_answer(question, evidence)
         except OllamaError as exc:
             raise ModelUnavailableError(
                 "The local Ollama model is unavailable for answer generation."
@@ -178,6 +235,30 @@ def _is_usable_query(query: str, question: str) -> bool:
 
 def _failure_message(summary: str, warnings: list[str]) -> str:
     return f"{summary} {' '.join(warnings)}".strip()
+
+
+def _limit_total_content(
+    documents: list[PageDocument],
+    max_total_content_chars: int,
+) -> list[PageDocument]:
+    remaining = max_total_content_chars
+    limited: list[PageDocument] = []
+    for document in documents:
+        if remaining <= 0:
+            break
+        content = document.content[:remaining]
+        if not content:
+            continue
+        if content != document.content:
+            document = document.model_copy(
+                update={
+                    "content": content,
+                    "content_hash": hashlib.sha256(content.encode()).hexdigest(),
+                }
+            )
+        limited.append(document)
+        remaining -= len(content)
+    return limited
 
 
 def _prioritize_allowed_domains(

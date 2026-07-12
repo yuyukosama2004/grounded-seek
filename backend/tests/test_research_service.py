@@ -11,6 +11,7 @@ from app.service import (
     INVALID_QUERY_WARNING,
     InsufficientEvidenceError,
     ResearchService,
+    _limit_total_content,
     _prioritize_allowed_domains,
 )
 from app.storage import SqliteRepository
@@ -140,3 +141,34 @@ def test_allowed_domains_are_prioritized_without_altering_search_syntax() -> Non
     hits = _prioritize_allowed_domains([other, official], ["example.org"])
 
     assert [hit.source_id for hit in hits] == ["official", "other"]
+
+
+def test_total_content_budget_truncates_later_documents() -> None:
+    now = datetime.now(UTC)
+    documents = [
+        PageDocument(
+            document_id="first",
+            source_id="first",
+            title="First",
+            url="https://example.com/first",
+            canonical_url="https://example.com/first",
+            content="abcdefgh",
+            fetched_at=now,
+            content_hash="first",
+        ),
+        PageDocument(
+            document_id="second",
+            source_id="second",
+            title="Second",
+            url="https://example.com/second",
+            canonical_url="https://example.com/second",
+            content="ijklmnop",
+            fetched_at=now,
+            content_hash="second",
+        ),
+    ]
+
+    limited = _limit_total_content(documents, 10)
+
+    assert [document.content for document in limited] == ["abcdefgh", "ij"]
+    assert sum(len(document.content) for document in limited) == 10
