@@ -174,6 +174,7 @@ class ResearchService:
         complete_run: bool = True,
     ) -> SearchAnswerResponse:
         evidence = await self.repository.get_evidence(run_id, evidence_ids)
+        warnings.extend(evidence_sufficiency_warnings(evidence))
         answer = await self._generate_answer(question, evidence)
         warnings.extend(citation_warnings(answer, evidence))
         if complete_run:
@@ -240,6 +241,12 @@ def citation_warnings(answer: str, evidence: Iterable) -> list[str]:
     unknown = sorted(cited.difference(available))
     if unknown:
         return [f"Answer cited unknown source IDs: {', '.join(unknown)}."]
+    return []
+
+
+def evidence_sufficiency_warnings(evidence: Iterable) -> list[str]:
+    if len({item.source_id for item in evidence}) < 2:
+        return ["Evidence comes from a single source; treat the conclusion as provisional."]
     return []
 
 

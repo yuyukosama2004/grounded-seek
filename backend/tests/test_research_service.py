@@ -96,7 +96,10 @@ async def test_research_service_falls_back_from_an_invalid_generated_query(tmp_p
     response = await service.answer(request)
 
     assert provider.queries == [request.question]
-    assert response.warnings == [INVALID_QUERY_WARNING]
+    assert response.warnings == [
+        INVALID_QUERY_WARNING,
+        "Evidence comes from a single source; treat the conclusion as provisional.",
+    ]
 
 
 @pytest.mark.asyncio
