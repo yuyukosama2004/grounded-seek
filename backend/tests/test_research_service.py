@@ -13,6 +13,7 @@ from app.service import (
     ResearchService,
     _limit_total_content,
     _prioritize_allowed_domains,
+    citation_warnings,
 )
 from app.storage import SqliteRepository
 
@@ -172,3 +173,12 @@ def test_total_content_budget_truncates_later_documents() -> None:
 
     assert [document.content for document in limited] == ["abcdefgh", "ij"]
     assert sum(len(document.content) for document in limited) == 10
+
+
+def test_citation_warnings_report_unknown_source_ids() -> None:
+    class Item:
+        source_id = "source-1"
+
+    assert citation_warnings("Answer [source-1] [unknown]", [Item()]) == [
+        "Answer cited unknown source IDs: unknown."
+    ]

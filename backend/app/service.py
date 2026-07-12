@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import re
 import time
 import uuid
 from collections.abc import Iterable
@@ -174,6 +175,7 @@ class ResearchService:
     ) -> SearchAnswerResponse:
         evidence = await self.repository.get_evidence(run_id, evidence_ids)
         answer = await self._generate_answer(question, evidence)
+        warnings.extend(citation_warnings(answer, evidence))
         if complete_run:
             await self.repository.complete_run(run_id, answer, warnings)
         elapsed_ms = int((time.perf_counter() - (started or time.perf_counter())) * 1_000)
@@ -228,6 +230,17 @@ def _source_cards(evidence) -> list[SourceCard]:
         )
         source.evidence_ids.append(item.evidence_id)
     return list(sources.values())
+
+
+def citation_warnings(answer: str, evidence: Iterable) -> list[str]:
+    evidence = list(evidence)
+    cited = set(re.findall(r"\[([A-Za-z0-9_-]+)\]", answer))
+    source_ids = list(dict.fromkeys(item.source_id for item in evidence))
+    available = set(source_ids).union(f"S{index}" for index, _ in enumerate(source_ids, start=1))
+    unknown = sorted(cited.difference(available))
+    if unknown:
+        return [f"Answer cited unknown source IDs: {', '.join(unknown)}."]
+    return []
 
 
 def _is_usable_query(query: str, question: str) -> bool:
