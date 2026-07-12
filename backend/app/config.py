@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     max_page_chars: int = 50_000
     fetch_timeout_seconds: float = 15.0
     cache_search_ttl_seconds: int = 1_800
+    trusted_proxy_fake_ip_cidr: str | None = None
 
 
 @lru_cache

@@ -81,18 +81,23 @@ class SqliteRepository:
             ("completed", answer, json.dumps(warnings, ensure_ascii=False), _utc_now(), run_id),
         )
 
-    async def fail_run(self, run_id: str, warning: str) -> None:
+    async def fail_run(self, run_id: str, warnings: list[str]) -> None:
         await self._execute(
             """
             UPDATE runs
             SET status = ?, warnings_json = ?, completed_at = ?
             WHERE id = ?
             """,
-            ("failed", json.dumps([warning], ensure_ascii=False), _utc_now(), run_id),
+            ("failed", json.dumps(warnings, ensure_ascii=False), _utc_now(), run_id),
         )
 
-    async def get_search_cache(self, query: str) -> list[SearchHit] | None:
-        cache_key = _cache_key(query)
+    async def get_search_cache(
+        self,
+        query: str,
+        *,
+        allowed_domains: list[str] | None = None,
+    ) -> list[SearchHit] | None:
+        cache_key = _cache_key(query, allowed_domains)
         async with aiosqlite.connect(self.database_path) as database:
             cursor = await database.execute(
                 "SELECT hits_json, expires_at FROM search_cache WHERE cache_key = ?", (cache_key,)
@@ -111,6 +116,7 @@ class SqliteRepository:
         hits: list[SearchHit],
         *,
         ttl_seconds: int,
+        allowed_domains: list[str] | None = None,
     ) -> None:
         expires_at = datetime.now(UTC) + timedelta(seconds=ttl_seconds)
         await self._execute(
@@ -122,7 +128,7 @@ class SqliteRepository:
                 expires_at = excluded.expires_at
             """,
             (
-                _cache_key(query),
+                _cache_key(query, allowed_domains),
                 json.dumps([hit.model_dump() for hit in hits], ensure_ascii=False),
                 expires_at.isoformat(),
             ),
@@ -186,8 +192,9 @@ class SqliteRepository:
             await database.commit()
 
 
-def _cache_key(query: str) -> str:
-    return hashlib.sha256(query.encode("utf-8")).hexdigest()
+def _cache_key(query: str, allowed_domains: list[str] | None = None) -> str:
+    domains = ",".join(sorted(allowed_domains or []))
+    return hashlib.sha256(f"{query}\n{domains}".encode()).hexdigest()
 
 
 def _utc_now() -> str:

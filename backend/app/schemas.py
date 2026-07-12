@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 class SearchAnswerRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4_000)
     use_web: Literal[True] = Field(description="联网搜索必须由调用方显式启用。")
+    allowed_domains: list[str] = Field(default_factory=list, max_length=10)
 
 
 class SearchHit(BaseModel):

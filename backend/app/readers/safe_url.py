@@ -7,6 +7,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain"}
 TRACKING_PARAMETERS = {"ref", "spm"}
 Resolver = Callable[[str, int], Iterable[str]]
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 
 class URLBlockedError(ValueError):
@@ -36,7 +37,12 @@ def _resolve_host(hostname: str, port: int) -> list[str]:
     return list({record[4][0] for record in records})
 
 
-async def validate_public_url(url: str, *, resolver: Resolver | None = None) -> None:
+async def validate_public_url(
+    url: str,
+    *,
+    resolver: Resolver | None = None,
+    trusted_proxy_network: Network | None = None,
+) -> None:
     try:
         parsed = urlsplit(url)
         hostname = parsed.hostname
@@ -65,5 +71,6 @@ async def validate_public_url(url: str, *, resolver: Resolver | None = None) -> 
     if not addresses:
         raise URLBlockedError("URL host did not resolve to an address")
     for address in addresses:
-        if not ipaddress.ip_address(address).is_global:
+        ip = ipaddress.ip_address(address)
+        if not ip.is_global and (trusted_proxy_network is None or ip not in trusted_proxy_network):
             raise URLBlockedError("non-public IP addresses are not allowed")

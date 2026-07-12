@@ -29,6 +29,7 @@ def get_research_service() -> ResearchService:
             timeout=settings.fetch_timeout_seconds,
             max_response_bytes=settings.max_response_bytes,
             max_page_chars=settings.max_page_chars,
+            trusted_proxy_fake_ip_cidr=settings.trusted_proxy_fake_ip_cidr or None,
         ),
         repository=SqliteRepository(settings.database_path),
         ollama=OllamaClient(settings.ollama_base_url, settings.ollama_chat_model),

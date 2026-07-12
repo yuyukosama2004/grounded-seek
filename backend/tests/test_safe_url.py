@@ -1,3 +1,5 @@
+from ipaddress import ip_network
+
 import pytest
 
 from app.readers.safe_url import URLBlockedError, canonicalize_url, validate_public_url
@@ -24,6 +26,15 @@ async def test_validate_public_url_blocks_private_resolution() -> None:
             "https://example.com/article",
             resolver=lambda host, port: ["127.0.0.1"],
         )
+
+
+@pytest.mark.asyncio
+async def test_validate_public_url_allows_only_an_explicitly_trusted_proxy_network() -> None:
+    await validate_public_url(
+        "https://example.com/article",
+        resolver=lambda host, port: ["198.18.0.36"],
+        trusted_proxy_network=ip_network("198.18.0.0/15"),
+    )
 
 
 @pytest.mark.asyncio

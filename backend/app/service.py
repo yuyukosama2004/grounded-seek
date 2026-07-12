@@ -1,6 +1,7 @@
 import time
 import uuid
 from collections.abc import Iterable
+from urllib.parse import urlsplit
 
 from app.config import Settings
 from app.ollama import OllamaClient, OllamaError
@@ -13,6 +14,7 @@ from app.schemas import (
     PageDocument,
     SearchAnswerRequest,
     SearchAnswerResponse,
+    SearchHit,
     SourceCard,
 )
 from app.storage import SqliteRepository
@@ -66,22 +68,26 @@ class ResearchService:
             if not _is_usable_query(query, request.question):
                 query = request.question
                 warnings.append(INVALID_QUERY_WARNING)
-            hits = await self.repository.get_search_cache(query)
+            hits = await self.repository.get_search_cache(
+                query,
+                allowed_domains=request.allowed_domains,
+            )
             if hits is None:
                 hits = await self._search(query)
+                hits = _prioritize_allowed_domains(hits, request.allowed_domains)
                 await self.repository.put_search_cache(
                     query,
                     hits,
                     ttl_seconds=self.settings.cache_search_ttl_seconds,
+                    allowed_domains=request.allowed_domains,
                 )
             if not hits:
                 raise SearchEmptyError("No search results were returned.")
 
             documents = await self._fetch_documents(hits[: self.settings.max_fetch_pages], warnings)
             if not documents:
-                raise InsufficientEvidenceError(
-                    "No search result could be read as a static webpage."
-                )
+                message = _failure_message("No static webpage could be read.", warnings)
+                raise InsufficientEvidenceError(message)
             for document in documents:
                 await self.repository.save_document(document)
 
@@ -95,7 +101,7 @@ class ResearchService:
             answer = await self._generate_answer(request.question, evidence)
             await self.repository.complete_run(run_id, answer, warnings)
         except ResearchError as exc:
-            await self.repository.fail_run(run_id, exc.code)
+            await self.repository.fail_run(run_id, warnings or [str(exc)])
             raise
 
         elapsed_ms = int((time.perf_counter() - started) * 1_000)
@@ -168,3 +174,25 @@ def _is_usable_query(query: str, question: str) -> bool:
     question_tokens = set(tokenize(question))
     shared_tokens = question_tokens.intersection(tokenize(query))
     return len(shared_tokens) >= min(2, len(question_tokens))
+
+
+def _failure_message(summary: str, warnings: list[str]) -> str:
+    return f"{summary} {' '.join(warnings)}".strip()
+
+
+def _prioritize_allowed_domains(
+    hits: list[SearchHit],
+    allowed_domains: list[str],
+) -> list[SearchHit]:
+    normalized_domains = {domain.lower() for domain in allowed_domains}
+    if not normalized_domains:
+        return hits
+
+    def is_allowed(hit: SearchHit) -> bool:
+        hostname = (urlsplit(hit.url).hostname or "").lower()
+        return any(
+            hostname == domain or hostname.endswith(f".{domain}")
+            for domain in normalized_domains
+        )
+
+    return sorted(hits, key=is_allowed, reverse=True)

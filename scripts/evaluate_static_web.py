@@ -33,7 +33,11 @@ async def evaluate(limit: int | None) -> dict[str, object]:
     for record in static_questions:
         try:
             response = await service.answer(
-                SearchAnswerRequest(question=record["question"], use_web=True)
+                SearchAnswerRequest(
+                    question=record["question"],
+                    use_web=True,
+                    allowed_domains=record.get("accepted_domains", []),
+                )
             )
             outcomes.append(
                 {
@@ -43,7 +47,14 @@ async def evaluate(limit: int | None) -> dict[str, object]:
                 }
             )
         except ResearchError as exc:
-            outcomes.append({"id": record["id"], "status": "failed", "code": exc.code})
+            outcomes.append(
+                {
+                    "id": record["id"],
+                    "status": "failed",
+                    "code": exc.code,
+                    "message": str(exc),
+                }
+            )
 
     successes = sum(
         outcome["status"] == "completed" and outcome["source_count"] > 0

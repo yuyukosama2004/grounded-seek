@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from urllib.parse import urljoin
@@ -29,13 +30,19 @@ class HttpReader:
         max_response_bytes: int = 3_000_000,
         max_page_chars: int = 50_000,
         transport: httpx.AsyncBaseTransport | None = None,
-        validator: URLValidator = validate_public_url,
+        validator: URLValidator | None = None,
+        trusted_proxy_fake_ip_cidr: str | None = None,
     ) -> None:
         self.timeout = timeout
         self.max_response_bytes = max_response_bytes
         self.max_page_chars = max_page_chars
         self.transport = transport
         self.validator = validator
+        self.trusted_proxy_network = (
+            ipaddress.ip_network(trusted_proxy_fake_ip_cidr)
+            if trusted_proxy_fake_ip_cidr is not None
+            else None
+        )
 
     async def fetch(self, hit: SearchHit) -> PageDocument:
         current_url = hit.url
@@ -48,7 +55,7 @@ class HttpReader:
             headers=headers,
         ) as client:
             for _ in range(5):
-                await self.validator(current_url)
+                await self._validate(current_url)
                 try:
                     async with client.stream("GET", current_url) as response:
                         if response.is_redirect:
@@ -79,6 +86,12 @@ class HttpReader:
                 raise ReaderError("response exceeded the configured size limit")
             chunks.append(chunk)
         return b"".join(chunks)
+
+    async def _validate(self, url: str) -> None:
+        if self.validator is not None:
+            await self.validator(url)
+            return
+        await validate_public_url(url, trusted_proxy_network=self.trusted_proxy_network)
 
     def _to_document(self, hit: SearchHit, url: str, html: str) -> PageDocument:
         content = trafilatura.extract(html, include_comments=False, include_tables=True)
