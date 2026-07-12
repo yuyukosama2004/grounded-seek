@@ -9,7 +9,11 @@ description = "A local-first web research agent with verifiable citations."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
+  "aiosqlite>=0.21,<1",
   "fastapi>=0.115,<1",
+  "pydantic-settings>=2.7,<3",
+  "rank-bm25>=0.2.2,<1",
+  "trafilatura>=2,<3",
   "uvicorn[standard]>=0.34,<1",
 ]
 
