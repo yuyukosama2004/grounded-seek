@@ -1,11 +1,53 @@
 import re
 from collections.abc import Iterable
+from datetime import UTC, datetime
+from math import exp, sqrt
+from urllib.parse import urlsplit
 
 from rank_bm25 import BM25Okapi
 
 from app.schemas import Evidence, PageDocument
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_.:-]+|[\u4e00-\u9fff]+")
+
+
+def reciprocal_rank_fusion(rankings: Iterable[Iterable[int]], *, k: int = 60) -> dict[int, float]:
+    scores: dict[int, float] = {}
+    for ranking in rankings:
+        for rank, candidate in enumerate(ranking, start=1):
+            scores[candidate] = scores.get(candidate, 0.0) + 1 / (k + rank)
+    return scores
+
+
+def cosine_rank(query: list[float], vectors: list[list[float]]) -> list[int]:
+    query_norm = sqrt(sum(value * value for value in query))
+    if query_norm == 0:
+        return []
+    scored: list[tuple[int, float]] = []
+    for index, vector in enumerate(vectors):
+        if len(vector) != len(query):
+            continue
+        norm = sqrt(sum(value * value for value in vector))
+        if norm:
+            dot_product = sum(a * b for a, b in zip(query, vector, strict=True))
+            scored.append((index, dot_product / query_norm / norm))
+    return [index for index, _ in sorted(scored, key=lambda item: item[1], reverse=True)]
+
+
+def authority_score(url: str) -> float:
+    hostname = (urlsplit(url).hostname or "").lower()
+    if hostname.endswith(".gov") or hostname.endswith(".edu"):
+        return 1.0
+    if hostname.startswith("docs.") or hostname.startswith("developer."):
+        return 0.9
+    if hostname in {"github.com", "www.github.com"}:
+        return 0.8
+    return 0.5
+
+
+def freshness_score(fetched_at: datetime, *, now: datetime | None = None) -> float:
+    age_days = max(0.0, ((now or datetime.now(UTC)) - fetched_at).total_seconds() / 86_400)
+    return exp(-age_days / 180)
 
 
 def tokenize(text: str) -> list[str]:
@@ -66,8 +108,11 @@ def rank_evidence(
     bm25_scores = BM25Okapi(corpus).get_scores(query_tokens)
     query_token_set = set(query_tokens)
     scores = [
-        float(score) + len(query_token_set.intersection(tokens)) / max(len(query_token_set), 1)
-        for score, tokens in zip(bm25_scores, corpus, strict=True)
+        float(score)
+        + len(query_token_set.intersection(tokens)) / max(len(query_token_set), 1)
+        + 0.1 * authority_score(candidates[index][0].canonical_url)
+        + 0.05 * freshness_score(candidates[index][0].fetched_at)
+        for index, (score, tokens) in enumerate(zip(bm25_scores, corpus, strict=True))
     ]
     max_score = max(scores) if len(scores) else 0.0
     ranked = sorted(enumerate(scores), key=lambda item: item[1], reverse=True)[:max_items]

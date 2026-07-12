@@ -53,6 +53,28 @@ class OllamaClient:
         )
         return await self._generate(prompt, max_tokens=1_024)
 
+    async def embed(self, texts: list[str], *, model: str) -> list[list[float]]:
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
+                response = await client.post(
+                    f"{self.base_url}/api/embed",
+                    json={"model": model, "input": texts},
+                )
+                response.raise_for_status()
+                data = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise OllamaError("Ollama embedding request failed") from exc
+        embeddings = data.get("embeddings") if isinstance(data, dict) else None
+        if not isinstance(embeddings, list) or len(embeddings) != len(texts):
+            raise OllamaError("Ollama returned invalid embeddings")
+        valid_vectors = all(
+            isinstance(vector, list) and all(isinstance(value, float) for value in vector)
+            for vector in embeddings
+        )
+        if not valid_vectors:
+            raise OllamaError("Ollama returned invalid embeddings")
+        return embeddings
+
     async def _generate(self, prompt: str, *, max_tokens: int) -> str:
         payload: dict[str, Any] = {
             "model": self.model,

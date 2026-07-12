@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     searxng_base_url: str = "http://localhost:8080"
     ollama_base_url: str = "http://localhost:11434"
     ollama_chat_model: str = "qwen3.5:4b"
+    ollama_embedding_model: str = "nomic-embed-text"
     max_active_runs: int = Field(default=2, ge=1)
     max_queued_runs: int = Field(default=8, ge=0)
     max_concurrent_llm_calls: int = Field(default=1, ge=1)
@@ -32,6 +33,7 @@ class Settings(BaseSettings):
     cache_page_ttl_seconds: int = 86_400
     trusted_proxy_fake_ip_cidr: str | None = None
     enable_playwright: bool = False
+    enable_embeddings: bool = False
 
 
 @lru_cache
