@@ -15,7 +15,7 @@ async def test_initialize_records_the_base_schema_migration(tmp_path: Path) -> N
 
     async with aiosqlite.connect(database_path) as database:
         cursor = await database.execute("SELECT version FROM schema_migrations")
-        assert [row[0] for row in await cursor.fetchall()] == [1]
+        assert [row[0] for row in await cursor.fetchall()] == [1, 2]
 
 
 @pytest.mark.asyncio
@@ -53,6 +53,8 @@ async def test_initialize_upgrades_a_legacy_database_without_losing_runs(tmp_pat
         assert await cursor.fetchone() is not None
         cursor = await database.execute("SELECT question FROM runs WHERE id = 'legacy-run'")
         assert (await cursor.fetchone())[0] == "legacy question"
+        cursor = await database.execute("SELECT project_id FROM runs WHERE id = 'legacy-run'")
+        assert (await cursor.fetchone())[0] is None
 
 
 @pytest.mark.asyncio
@@ -64,8 +66,8 @@ async def test_initialize_is_idempotent(tmp_path: Path) -> None:
     await repository.initialize()
 
     async with aiosqlite.connect(database_path) as database:
-        cursor = await database.execute("SELECT COUNT(*) FROM schema_migrations WHERE version = 1")
-        assert (await cursor.fetchone())[0] == 1
+        cursor = await database.execute("SELECT COUNT(*) FROM schema_migrations")
+        assert (await cursor.fetchone())[0] == 2
 
 
 def test_research_artifact_draft_covers_the_current_user_visible_result() -> None:

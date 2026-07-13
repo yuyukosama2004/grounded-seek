@@ -8,11 +8,12 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.artifacts import truncate_artifact
 from app.config import Settings, get_settings
+from app.exports import artifact_json, artifact_markdown
 from app.ollama import OllamaClient
 from app.providers.searxng import SearXNGProvider
 from app.readers.github_reader import GithubReader
@@ -25,17 +26,21 @@ from app.schemas import (
     CapabilitiesResponse,
     CapabilityLimits,
     ErrorResponse,
+    ProjectCreateRequest,
+    ProjectResponse,
     PublicError,
     ResearchArtifact,
     RunCreatedResponse,
     RunEvent,
+    RunHistoryItem,
+    RunRequest,
     RunStatusResponse,
     RuntimeSettingsResponse,
     SearchAnswerRequest,
     SearchAnswerResponse,
 )
 from app.service import ResearchError, ResearchService
-from app.storage import SqliteRepository
+from app.storage import ProjectNotFoundError, SqliteRepository
 
 
 class HealthResponse(BaseModel):
@@ -160,7 +165,7 @@ async def search_answer(
 
 @app.post("/api/v1/runs", response_model=RunCreatedResponse, status_code=202, tags=["research"])
 async def create_run(
-    request: SearchAnswerRequest,
+    request: RunRequest,
     manager: Annotated[RunManager, Depends(get_run_manager)],
 ) -> RunCreatedResponse:
     try:
@@ -172,7 +177,59 @@ async def create_run(
             "The run queue is full.",
             retryable=True,
         ) from exc
+    except ProjectNotFoundError as exc:
+        raise PublicApiError(
+            404, "PROJECT_NOT_FOUND", "The research project does not exist."
+        ) from exc
     return RunCreatedResponse(run_id=run_id, status="queued")
+
+
+@app.post("/api/v1/projects", response_model=ProjectResponse, status_code=201, tags=["projects"])
+async def create_project(
+    request: ProjectCreateRequest,
+    manager: Annotated[RunManager, Depends(get_run_manager)],
+) -> ProjectResponse:
+    return await manager.repository.create_project(request)
+
+
+@app.get("/api/v1/projects", response_model=list[ProjectResponse], tags=["projects"])
+async def list_projects(
+    manager: Annotated[RunManager, Depends(get_run_manager)],
+) -> list[ProjectResponse]:
+    return await manager.repository.list_projects()
+
+
+@app.get("/api/v1/projects/{project_id}", response_model=ProjectResponse, tags=["projects"])
+async def get_project(
+    project_id: str,
+    manager: Annotated[RunManager, Depends(get_run_manager)],
+) -> ProjectResponse:
+    project = await manager.repository.get_project(project_id)
+    if project is None:
+        raise PublicApiError(404, "PROJECT_NOT_FOUND", "The research project does not exist.")
+    return project
+
+
+@app.get(
+    "/api/v1/projects/{project_id}/runs",
+    response_model=list[RunHistoryItem],
+    tags=["projects"],
+)
+async def list_project_runs(
+    project_id: str,
+    manager: Annotated[RunManager, Depends(get_run_manager)],
+) -> list[RunHistoryItem]:
+    if await manager.repository.get_project(project_id) is None:
+        raise PublicApiError(404, "PROJECT_NOT_FOUND", "The research project does not exist.")
+    return await manager.repository.list_runs(project_id)
+
+
+@app.get("/api/v1/runs", response_model=list[RunHistoryItem], tags=["research"])
+async def list_runs(
+    manager: Annotated[RunManager, Depends(get_run_manager)],
+    project_id: str | None = None,
+) -> list[RunHistoryItem]:
+    return await manager.repository.list_runs(project_id)
 
 
 @app.get("/api/v1/runs/{run_id}", response_model=RunStatusResponse, tags=["research"])
@@ -216,6 +273,28 @@ async def get_run_result(
         include_evidence=include_evidence,
         max_evidence_items=max_evidence_items,
         max_quote_chars=max_quote_chars,
+    )
+
+
+@app.get("/api/v1/runs/{run_id}/export", tags=["research"])
+async def export_run(
+    run_id: str,
+    manager: Annotated[RunManager, Depends(get_run_manager)],
+    format: Literal["json", "markdown"] = "json",
+) -> Response:
+    artifact = await manager.repository.get_research_artifact(run_id)
+    if artifact is None:
+        raise PublicApiError(404, "RUN_NOT_FOUND", "The research run does not exist.")
+    if format == "markdown":
+        return PlainTextResponse(
+            artifact_markdown(artifact),
+            media_type="text/markdown",
+            headers={"Content-Disposition": f'attachment; filename="{run_id}.md"'},
+        )
+    return Response(
+        artifact_json(artifact),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{run_id}.json"'},
     )
 
 

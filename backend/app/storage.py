@@ -1,5 +1,6 @@
 import hashlib
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -15,8 +16,11 @@ from app.schemas import (
     Evidence,
     ExecutionSummary,
     PageDocument,
+    ProjectCreateRequest,
+    ProjectResponse,
     ResearchArtifact,
     RunEvent,
+    RunHistoryItem,
     RunStatusResponse,
     SearchHit,
     SourceCard,
@@ -36,16 +40,26 @@ class SqliteRepository:
             await database.execute("PRAGMA journal_mode = WAL")
             await apply_migrations(database)
 
-    async def create_run(self, run_id: str, question: str) -> None:
+    async def create_run(self, run_id: str, question: str, project_id: str | None = None) -> None:
+        await self._ensure_project_exists(project_id)
         await self._execute(
-            "INSERT INTO runs (id, question, status, created_at) VALUES (?, ?, ?, ?)",
-            (run_id, question, "running", _utc_now()),
+            """
+            INSERT INTO runs (id, question, status, created_at, project_id)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (run_id, question, "running", _utc_now(), project_id),
         )
 
-    async def create_queued_run(self, run_id: str, question: str) -> None:
+    async def create_queued_run(
+        self, run_id: str, question: str, project_id: str | None = None
+    ) -> None:
+        await self._ensure_project_exists(project_id)
         await self._execute(
-            "INSERT INTO runs (id, question, status, created_at) VALUES (?, ?, ?, ?)",
-            (run_id, question, "queued", _utc_now()),
+            """
+            INSERT INTO runs (id, question, status, created_at, project_id)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (run_id, question, "queued", _utc_now(), project_id),
         )
         await self.append_event(run_id, "run.created", {"status": "queued"})
 
@@ -95,7 +109,8 @@ class SqliteRepository:
         async with aiosqlite.connect(self.database_path) as database:
             cursor = await database.execute(
                 """
-                SELECT id, question, status, answer, warnings_json, created_at, completed_at
+                SELECT id, project_id, question, status, answer, warnings_json,
+                       created_at, completed_at
                 FROM runs WHERE id = ?
                 """,
                 (run_id,),
@@ -126,7 +141,7 @@ class SqliteRepository:
             )
             events = await cursor.fetchall()
 
-        warnings = json.loads(run[4])
+        warnings = json.loads(run[5])
         sources: dict[str, ArtifactSource] = {}
         source_evidence: dict[str, list[str]] = {}
         evidence: list[ArtifactEvidence] = []
@@ -168,8 +183,8 @@ class SqliteRepository:
             if event[0] == "run.step"
         ]
         search_rounds = sum(node == "search_sources" for node in event_nodes)
-        created_at = datetime.fromisoformat(run[5])
-        completed_at = datetime.fromisoformat(run[6]) if run[6] else None
+        created_at = datetime.fromisoformat(run[6])
+        completed_at = datetime.fromisoformat(run[7]) if run[7] else None
         elapsed_ms = (
             max(0, int((completed_at - created_at).total_seconds() * 1_000))
             if completed_at is not None
@@ -178,14 +193,15 @@ class SqliteRepository:
 
         return ResearchArtifact(
             run_id=run[0],
-            question=run[1],
-            status=run[2],
-            answer=run[3],
-            citations=build_citations(run[3], list(source_evidence.items()), warnings),
+            project_id=run[1],
+            question=run[2],
+            status=run[3],
+            answer=run[4],
+            citations=build_citations(run[4], list(source_evidence.items()), warnings),
             sources=source_list,
             evidence=evidence,
             warnings=warnings,
-            errors=warnings if run[2] == "failed" else [],
+            errors=warnings if run[3] == "failed" else [],
             execution_summary=ExecutionSummary(
                 search_rounds=search_rounds,
                 query_count=search_rounds,
@@ -197,6 +213,75 @@ class SqliteRepository:
             completed_at=completed_at,
             total_evidence_count=len(evidence),
         )
+
+    async def create_project(self, request: ProjectCreateRequest) -> ProjectResponse:
+        project_id = uuid.uuid4().hex
+        now = _utc_now()
+        await self._execute(
+            """
+            INSERT INTO projects (id, title, description, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (project_id, request.title.strip(), request.description, now, now),
+        )
+        return ProjectResponse(
+            project_id=project_id,
+            title=request.title.strip(),
+            description=request.description,
+            created_at=now,
+            updated_at=now,
+        )
+
+    async def get_project(self, project_id: str) -> ProjectResponse | None:
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(
+                """
+                SELECT projects.id, projects.title, projects.description, projects.created_at,
+                       projects.updated_at, COUNT(runs.id)
+                FROM projects LEFT JOIN runs ON runs.project_id = projects.id
+                WHERE projects.id = ? GROUP BY projects.id
+                """,
+                (project_id,),
+            )
+            row = await cursor.fetchone()
+        return _project_from_row(row) if row else None
+
+    async def list_projects(self) -> list[ProjectResponse]:
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(
+                """
+                SELECT projects.id, projects.title, projects.description, projects.created_at,
+                       projects.updated_at, COUNT(runs.id)
+                FROM projects LEFT JOIN runs ON runs.project_id = projects.id
+                GROUP BY projects.id ORDER BY projects.updated_at DESC, projects.id
+                """
+            )
+            rows = await cursor.fetchall()
+        return [_project_from_row(row) for row in rows]
+
+    async def list_runs(self, project_id: str | None = None) -> list[RunHistoryItem]:
+        query = """
+            SELECT id, project_id, question, status, created_at, completed_at FROM runs
+        """
+        values: tuple[object, ...] = ()
+        if project_id is not None:
+            query += " WHERE project_id = ?"
+            values = (project_id,)
+        query += " ORDER BY created_at DESC, id"
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(query, values)
+            rows = await cursor.fetchall()
+        return [
+            RunHistoryItem(
+                run_id=row[0],
+                project_id=row[1],
+                question=row[2],
+                status=row[3],
+                created_at=row[4],
+                completed_at=row[5],
+            )
+            for row in rows
+        ]
 
     async def set_run_status(self, run_id: str, status: str) -> None:
         await self._execute("UPDATE runs SET status = ? WHERE id = ?", (status, run_id))
@@ -508,6 +593,27 @@ class SqliteRepository:
             await database.execute("PRAGMA foreign_keys = ON")
             await database.execute(query, values)
             await database.commit()
+
+    async def _ensure_project_exists(self, project_id: str | None) -> None:
+        if project_id is None:
+            return
+        if await self.get_project(project_id) is None:
+            raise ProjectNotFoundError(project_id)
+
+
+class ProjectNotFoundError(LookupError):
+    pass
+
+
+def _project_from_row(row: tuple[object, ...]) -> ProjectResponse:
+    return ProjectResponse(
+        project_id=str(row[0]),
+        title=str(row[1]),
+        description=row[2] if isinstance(row[2], str) else None,
+        created_at=str(row[3]),
+        updated_at=str(row[4]),
+        run_count=int(row[5]),
+    )
 
 
 def _cache_key(query: str, allowed_domains: list[str] | None = None) -> str:

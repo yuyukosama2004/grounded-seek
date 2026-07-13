@@ -66,7 +66,21 @@ BASE_SCHEMA: tuple[str, ...] = (
     """,
 )
 
-MIGRATIONS: tuple[tuple[int, Sequence[str]], ...] = ((1, BASE_SCHEMA),)
+PROJECTS_SCHEMA: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        description TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    "ALTER TABLE runs ADD COLUMN project_id TEXT REFERENCES projects(id)",
+    "CREATE INDEX IF NOT EXISTS idx_runs_project_created ON runs(project_id, created_at DESC)",
+)
+
+MIGRATIONS: tuple[tuple[int, Sequence[str]], ...] = ((1, BASE_SCHEMA), (2, PROJECTS_SCHEMA))
 
 
 async def apply_migrations(database: aiosqlite.Connection) -> None:

@@ -2,7 +2,7 @@ import asyncio
 import uuid
 
 from app.config import Settings
-from app.schemas import SearchAnswerRequest
+from app.schemas import RunRequest, SearchAnswerRequest
 from app.service import ResearchError, ResearchService
 from app.storage import SqliteRepository
 from app.workflow import build_research_workflow
@@ -38,13 +38,14 @@ class RunManager:
             await self.repository.fail_interrupted_runs()
             self._started = True
 
-    async def create(self, request: SearchAnswerRequest) -> str:
+    async def create(self, request: RunRequest | SearchAnswerRequest) -> str:
         await self.startup()
         async with self._create_lock:
             if await self.repository.count_runs("queued") >= self.settings.max_queued_runs:
                 raise RunQueueFullError("The run queue is full.")
             run_id = uuid.uuid4().hex
-            await self.repository.create_queued_run(run_id, request.question)
+            project_id = request.project_id if isinstance(request, RunRequest) else None
+            await self.repository.create_queued_run(run_id, request.question, project_id)
             task = asyncio.create_task(self._execute(run_id, request))
             self.tasks[run_id] = task
             task.add_done_callback(lambda _: self.tasks.pop(run_id, None))
