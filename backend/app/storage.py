@@ -5,6 +5,7 @@ from pathlib import Path
 
 import aiosqlite
 
+from app.migrations import apply_migrations
 from app.readers.safe_url import canonicalize_url
 from app.schemas import (
     CitationPreview,
@@ -28,60 +29,7 @@ class SqliteRepository:
         async with aiosqlite.connect(self.database_path) as database:
             await database.execute("PRAGMA foreign_keys = ON")
             await database.execute("PRAGMA journal_mode = WAL")
-            await database.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS runs (
-                    id TEXT PRIMARY KEY,
-                    question TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    answer TEXT,
-                    warnings_json TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL,
-                    completed_at TEXT
-                );
-                CREATE TABLE IF NOT EXISTS search_cache (
-                    cache_key TEXT PRIMARY KEY,
-                    hits_json TEXT NOT NULL,
-                    expires_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS sources (
-                    id TEXT PRIMARY KEY,
-                    canonical_url TEXT UNIQUE NOT NULL,
-                    title TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS document_versions (
-                    id TEXT PRIMARY KEY,
-                    source_id TEXT NOT NULL,
-                    content_hash TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    fetched_at TEXT NOT NULL,
-                    UNIQUE(source_id, content_hash),
-                    FOREIGN KEY(source_id) REFERENCES sources(id)
-                );
-                CREATE TABLE IF NOT EXISTS evidence (
-                    id TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL,
-                    document_id TEXT NOT NULL,
-                    source_id TEXT NOT NULL,
-                    chunk_index INTEGER NOT NULL,
-                    quote TEXT NOT NULL,
-                    relevance_score REAL NOT NULL,
-                    FOREIGN KEY(run_id) REFERENCES runs(id),
-                    FOREIGN KEY(document_id) REFERENCES document_versions(id),
-                    FOREIGN KEY(source_id) REFERENCES sources(id)
-                );
-                CREATE TABLE IF NOT EXISTS run_events (
-                    run_id TEXT NOT NULL,
-                    sequence INTEGER NOT NULL,
-                    event TEXT NOT NULL,
-                    data_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    PRIMARY KEY(run_id, sequence),
-                    FOREIGN KEY(run_id) REFERENCES runs(id)
-                );
-                """
-            )
-            await database.commit()
+            await apply_migrations(database)
 
     async def create_run(self, run_id: str, question: str) -> None:
         await self._execute(
