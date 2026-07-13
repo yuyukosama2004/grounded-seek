@@ -1,3 +1,3 @@
 # GroundedSeek Backend
 
-GroundedSeek 的 Python API 包。项目说明和长期路线见仓库根目录的 `README.md` 与 `docs/GroundedSeek_完整开发实施方案.md`。
+GroundedSeek 的 Python API、研究核心和本地 stdio MCP 适配层。运行、Harness 接入和开发命令见仓库根目录的 `README.md`。
