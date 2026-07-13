@@ -47,8 +47,12 @@ jobs:
       - run: python -m pytest
       - if: runner.os == 'Windows'
         run: ..\scripts\windows\mcp_smoke.ps1
+        env:
+          GROUNDED_SEEK_PYTHON: python
       - if: runner.os != 'Windows'
         run: ../scripts/linux/mcp_smoke.sh
+        env:
+          GROUNDED_SEEK_PYTHON: python
 
   debian:
     strategy:
@@ -68,3 +72,5 @@ jobs:
       - run: python -m ruff check .
       - run: python -m pytest
       - run: ../scripts/linux/mcp_smoke.sh
+        env:
+          GROUNDED_SEEK_PYTHON: python
