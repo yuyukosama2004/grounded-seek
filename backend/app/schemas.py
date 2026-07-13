@@ -45,6 +45,12 @@ class SourceCard(BaseModel):
     title: str
     url: str
     evidence_ids: list[str]
+    citations: list["CitationPreview"] = Field(default_factory=list)
+
+
+class CitationPreview(BaseModel):
+    evidence_id: str
+    quote: str
 
 
 class SearchAnswerResponse(BaseModel):
@@ -61,6 +67,7 @@ class RunStatusResponse(BaseModel):
     status: Literal["queued", "running", "completed", "failed", "cancelling", "cancelled"]
     answer: str | None = None
     warnings: list[str] = Field(default_factory=list)
+    sources: list[SourceCard] = Field(default_factory=list)
 
 
 class RunCreatedResponse(BaseModel):
@@ -73,3 +80,11 @@ class RunEvent(BaseModel):
     event: str
     data: dict[str, object] = Field(default_factory=dict)
     created_at: datetime
+
+
+class RuntimeSettingsResponse(BaseModel):
+    search_provider: str
+    ollama_chat_model: str
+    ollama_embedding_model: str
+    enable_embeddings: bool
+    enable_playwright: bool

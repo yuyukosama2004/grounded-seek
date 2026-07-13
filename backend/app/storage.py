@@ -6,7 +6,15 @@ from pathlib import Path
 import aiosqlite
 
 from app.readers.safe_url import canonicalize_url
-from app.schemas import Evidence, PageDocument, RunEvent, RunStatusResponse, SearchHit
+from app.schemas import (
+    CitationPreview,
+    Evidence,
+    PageDocument,
+    RunEvent,
+    RunStatusResponse,
+    SearchHit,
+    SourceCard,
+)
 
 
 class SqliteRepository:
@@ -97,8 +105,38 @@ class SqliteRepository:
         if row is None:
             return None
         return RunStatusResponse(
-            run_id=row[0], status=row[1], answer=row[2], warnings=json.loads(row[3])
+            run_id=row[0],
+            status=row[1],
+            answer=row[2],
+            warnings=json.loads(row[3]),
+            sources=await self.get_run_sources(run_id),
         )
+
+    async def get_run_sources(self, run_id: str) -> list[SourceCard]:
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(
+                """
+                SELECT evidence.id, evidence.source_id, sources.title, sources.canonical_url,
+                       evidence.quote
+                FROM evidence
+                JOIN sources ON sources.id = evidence.source_id
+                WHERE evidence.run_id = ?
+                ORDER BY evidence.rowid
+                """,
+                (run_id,),
+            )
+            rows = await cursor.fetchall()
+
+        sources: dict[str, SourceCard] = {}
+        for evidence_id, source_id, title, url, quote in rows:
+            source = sources.setdefault(
+                source_id,
+                SourceCard(source_id=source_id, title=title, url=url, evidence_ids=[]),
+            )
+            short_id = evidence_id.removeprefix(f"{run_id}-")
+            source.evidence_ids.append(short_id)
+            source.citations.append(CitationPreview(evidence_id=short_id, quote=quote))
+        return list(sources.values())
 
     async def set_run_status(self, run_id: str, status: str) -> None:
         await self._execute("UPDATE runs SET status = ? WHERE id = ?", (status, run_id))
