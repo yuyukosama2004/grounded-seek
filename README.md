@@ -1,41 +1,91 @@
 # GroundedSeek
 
-GroundedSeek 是一个本地优先、搜索源可替换、答案可追溯的联网研究助手。
+GroundedSeek is a local-first, evidence-backed web research service. It has a
+FastAPI interface, a browser workbench, and a local stdio MCP server for coding
+Harnesses such as Codex and Claude Code.
 
-当前处于阶段 0：跨平台工程骨架与运行基线。项目的长期范围、架构、阶段门禁和验收标准见 [`GroundedSeek_完整开发实施方案.md`](./docs/GroundedSeek_完整开发实施方案.md)，当前可执行任务见 [`docs/current-phase.md`](./docs/current-phase.md)。
+The MCP server only talks to the local API on `127.0.0.1:8000`; it does not
+read a Harness workspace, execute shell commands, expose secrets, or create a
+second research queue.
 
-## 当前能力
+## Start locally
 
-- FastAPI `/health` 最小服务；
-- Python 3.12 工程与测试骨架；
-- Windows、Ubuntu、Debian 的安装入口；
-- Windows/Linux CI；
-- 本地 SearXNG 开发配置。
-
-搜索、网页读取、证据检索和回答生成尚未实现，不应把当前仓库描述为可用搜索产品。
-
-## 快速开始
-
-Windows PowerShell：
+Windows PowerShell:
 
 ```powershell
 .\scripts\windows\bootstrap.ps1
 .\backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
 
-Ubuntu / Debian：
+Ubuntu / Debian:
 
 ```bash
 ./scripts/linux/bootstrap.sh
 ./backend/.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
 
-验证：
+Check the API at `http://127.0.0.1:8000/health`.
 
-```text
-http://127.0.0.1:8000/health
+## Use through MCP
+
+Keep the API process running, then register the stdio server. The available
+tools are `research_capabilities`, `research_start`, `research_status`,
+`research_result`, and `research_cancel`. Starting research requires an
+explicit `use_web: true` argument.
+
+### Codex
+
+Add this to `~/.codex/config.toml`, substituting the absolute paths for your
+machine:
+
+```toml
+[mcp_servers.grounded-seek]
+command = "D:\\path\\to\\GroundedSeek\\backend\\.venv\\Scripts\\python.exe"
+args = ["-m", "app.mcp_server"]
+cwd = "D:\\path\\to\\GroundedSeek\\backend"
 ```
 
-## 开发约束
+On Linux, use `backend/.venv/bin/python` and the repository's `backend`
+directory instead. Restart Codex after updating its configuration.
 
-开始修改前请阅读 [`AGENTS.md`](./AGENTS.md)。本项目默认不使用商业搜索 API，也不会自动下载模型。
+### Claude Code
+
+Windows:
+
+```powershell
+claude mcp add --transport stdio --scope local grounded-seek D:\path\to\GroundedSeek\scripts\windows\run_mcp_server.cmd
+```
+
+Linux:
+
+```bash
+claude mcp add --transport stdio --scope local grounded-seek -- /path/to/GroundedSeek/scripts/linux/run_mcp_server.sh
+```
+
+Run `claude mcp get grounded-seek` or `/mcp` in Claude Code to inspect the
+connection. The `local` scope keeps this registration private to your current
+project.
+
+## Verify MCP transport
+
+Windows:
+
+```powershell
+.\scripts\windows\mcp_smoke.ps1
+```
+
+Linux:
+
+```bash
+./scripts/linux/mcp_smoke.sh
+```
+
+## Development
+
+From `backend/`:
+
+```text
+python -m pip install -e ".[test]"
+python -m ruff check .
+python -m pytest
+```
