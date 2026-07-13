@@ -5,12 +5,17 @@ from pathlib import Path
 
 import aiosqlite
 
+from app.artifacts import build_citations
 from app.migrations import apply_migrations
 from app.readers.safe_url import canonicalize_url
 from app.schemas import (
+    ArtifactEvidence,
+    ArtifactSource,
     CitationPreview,
     Evidence,
+    ExecutionSummary,
     PageDocument,
+    ResearchArtifact,
     RunEvent,
     RunStatusResponse,
     SearchHit,
@@ -85,6 +90,113 @@ class SqliteRepository:
             source.evidence_ids.append(short_id)
             source.citations.append(CitationPreview(evidence_id=short_id, quote=quote))
         return list(sources.values())
+
+    async def get_research_artifact(self, run_id: str) -> ResearchArtifact | None:
+        async with aiosqlite.connect(self.database_path) as database:
+            cursor = await database.execute(
+                """
+                SELECT id, question, status, answer, warnings_json, created_at, completed_at
+                FROM runs WHERE id = ?
+                """,
+                (run_id,),
+            )
+            run = await cursor.fetchone()
+            if run is None:
+                return None
+            cursor = await database.execute(
+                """
+                SELECT evidence.id, evidence.source_id, sources.title, sources.canonical_url,
+                       evidence.document_id, evidence.quote, evidence.chunk_index,
+                       evidence.relevance_score, document_versions.content_hash
+                FROM evidence
+                JOIN sources ON sources.id = evidence.source_id
+                JOIN document_versions ON document_versions.id = evidence.document_id
+                WHERE evidence.run_id = ?
+                ORDER BY evidence.rowid
+                """,
+                (run_id,),
+            )
+            evidence_rows = await cursor.fetchall()
+            cursor = await database.execute(
+                """
+                SELECT event, data_json FROM run_events
+                WHERE run_id = ? ORDER BY sequence
+                """,
+                (run_id,),
+            )
+            events = await cursor.fetchall()
+
+        warnings = json.loads(run[4])
+        sources: dict[str, ArtifactSource] = {}
+        source_evidence: dict[str, list[str]] = {}
+        evidence: list[ArtifactEvidence] = []
+        for row in evidence_rows:
+            evidence_id = row[0].removeprefix(f"{run_id}-")
+            source = sources.setdefault(
+                row[1],
+                ArtifactSource(
+                    source_id=row[1],
+                    title=row[2],
+                    url=row[3],
+                    canonical_url=row[3],
+                    provider="persisted-search",
+                    document_ids=[],
+                    citation_label="",
+                ),
+            )
+            if row[4] not in source.document_ids:
+                source.document_ids.append(row[4])
+            source_evidence.setdefault(row[1], []).append(evidence_id)
+            evidence.append(
+                ArtifactEvidence(
+                    evidence_id=evidence_id,
+                    source_id=row[1],
+                    document_id=row[4],
+                    quote=row[5],
+                    chunk_index=row[6],
+                    relevance_score=row[7],
+                    content_hash=row[8],
+                )
+            )
+
+        source_list = list(sources.values())
+        for index, source in enumerate(source_list, start=1):
+            source.citation_label = f"S{index}"
+        event_nodes = [
+            json.loads(event[1]).get("node")
+            for event in events
+            if event[0] == "run.step"
+        ]
+        search_rounds = sum(node == "search_sources" for node in event_nodes)
+        created_at = datetime.fromisoformat(run[5])
+        completed_at = datetime.fromisoformat(run[6]) if run[6] else None
+        elapsed_ms = (
+            max(0, int((completed_at - created_at).total_seconds() * 1_000))
+            if completed_at is not None
+            else None
+        )
+
+        return ResearchArtifact(
+            run_id=run[0],
+            question=run[1],
+            status=run[2],
+            answer=run[3],
+            citations=build_citations(run[3], list(source_evidence.items()), warnings),
+            sources=source_list,
+            evidence=evidence,
+            warnings=warnings,
+            errors=warnings if run[2] == "failed" else [],
+            execution_summary=ExecutionSummary(
+                search_rounds=search_rounds,
+                query_count=search_rounds,
+                evidence_count=len(evidence),
+                source_count=len(source_list),
+                elapsed_ms=elapsed_ms,
+            ),
+            created_at=created_at,
+            completed_at=completed_at,
+            total_evidence_count=len(evidence),
+        )
 
     async def set_run_status(self, run_id: str, status: str) -> None:
         await self._execute("UPDATE runs SET status = ? WHERE id = ?", (status, run_id))

@@ -88,3 +88,94 @@ class RuntimeSettingsResponse(BaseModel):
     ollama_embedding_model: str
     enable_embeddings: bool
     enable_playwright: bool
+
+
+class ArtifactCitation(BaseModel):
+    label: str
+    source_id: str
+    evidence_ids: list[str]
+    verification_status: Literal["supported", "unknown", "conflicting"]
+    claim_text: str | None = None
+
+
+class ArtifactSource(BaseModel):
+    source_id: str
+    title: str
+    url: str
+    canonical_url: str
+    provider: str
+    document_ids: list[str]
+    citation_label: str
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ArtifactEvidence(BaseModel):
+    evidence_id: str
+    source_id: str
+    document_id: str
+    quote: str
+    chunk_index: int
+    relevance_score: float
+    page_number: int | None = None
+    content_hash: str | None = None
+
+
+class ExecutionSummary(BaseModel):
+    search_rounds: int
+    query_count: int
+    hit_count: int | None = None
+    fetched_count: int | None = None
+    failed_fetch_count: int | None = None
+    evidence_count: int
+    source_count: int
+    elapsed_ms: int | None = None
+    budget_limits_reached: list[str] = Field(default_factory=list)
+
+
+class ResearchArtifact(BaseModel):
+    schema_version: Literal[1] = 1
+    run_id: str
+    project_id: str | None = None
+    question: str
+    status: Literal["queued", "running", "completed", "failed", "cancelling", "cancelled"]
+    answer: str | None = None
+    citations: list[ArtifactCitation] = Field(default_factory=list)
+    sources: list[ArtifactSource] = Field(default_factory=list)
+    evidence: list[ArtifactEvidence] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    execution_summary: ExecutionSummary
+    created_at: datetime
+    completed_at: datetime | None = None
+    truncated: bool = False
+    total_evidence_count: int = 0
+
+
+class CapabilityLimits(BaseModel):
+    max_search_rounds: int
+    max_total_queries: int
+    max_search_results_per_query: int
+    max_fetch_pages: int
+    max_total_content_chars: int
+    max_active_runs: int
+    max_queued_runs: int
+
+
+class CapabilitiesResponse(BaseModel):
+    schema_version: Literal[1] = 1
+    research_modes: list[Literal["standard"]]
+    providers: list[str]
+    readers: list[str]
+    limits: CapabilityLimits
+    enable_embeddings: bool
+    enable_playwright: bool
+
+
+class PublicError(BaseModel):
+    code: str
+    message: str
+    retryable: bool
+
+
+class ErrorResponse(BaseModel):
+    error: PublicError
