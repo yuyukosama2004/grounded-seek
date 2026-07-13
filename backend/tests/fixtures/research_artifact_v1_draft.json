@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "run_id": "run-1",
+  "project_id": null,
+  "question": "What does the source support?",
+  "status": "completed",
+  "answer": "The source supports the claim. [S1]",
+  "citations": [
+    {
+      "label": "S1",
+      "source_id": "source-1",
+      "evidence_ids": ["E1"],
+      "verification_status": "supported",
+      "claim_text": null
+    }
+  ],
+  "sources": [
+    {
+      "source_id": "source-1",
+      "title": "Source title",
+      "url": "https://example.com/source",
+      "canonical_url": "https://example.com/source",
+      "provider": "persisted-search",
+      "document_ids": ["document-1"],
+      "citation_label": "S1",
+      "warnings": []
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "E1",
+      "source_id": "source-1",
+      "document_id": "document-1",
+      "quote": "The source supports the claim.",
+      "chunk_index": 0,
+      "relevance_score": 1.0,
+      "page_number": null,
+      "content_hash": "fixture-hash"
+    }
+  ],
+  "warnings": [],
+  "errors": [],
+  "execution_summary": {
+    "search_rounds": 1,
+    "query_count": 1,
+    "hit_count": 1,
+    "fetched_count": 1,
+    "failed_fetch_count": 0,
+    "evidence_count": 1,
+    "source_count": 1,
+    "budget_limits_reached": []
+  },
+  "created_at": "2026-07-13T00:00:00+00:00",
+  "completed_at": "2026-07-13T00:00:01+00:00"
+}
