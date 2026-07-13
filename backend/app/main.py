@@ -5,12 +5,14 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from app.config import get_settings
+from app.artifacts import truncate_artifact
+from app.config import Settings, get_settings
 from app.ollama import OllamaClient
 from app.providers.searxng import SearXNGProvider
 from app.readers.github_reader import GithubReader
@@ -20,6 +22,11 @@ from app.readers.playwright_reader import PlaywrightReader
 from app.readers.router import ReaderRouter
 from app.runs import RunManager, RunQueueFullError
 from app.schemas import (
+    CapabilitiesResponse,
+    CapabilityLimits,
+    ErrorResponse,
+    PublicError,
+    ResearchArtifact,
     RunCreatedResponse,
     RunEvent,
     RunStatusResponse,
@@ -34,6 +41,15 @@ from app.storage import SqliteRepository
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     version: str
+
+
+class PublicApiError(HTTPException):
+    def __init__(
+        self, status_code: int, code: str, message: str, *, retryable: bool = False
+    ) -> None:
+        super().__init__(status_code=status_code, detail=ErrorResponse(
+            error=PublicError(code=code, message=message, retryable=retryable)
+        ).model_dump())
 
 
 @lru_cache
@@ -89,6 +105,25 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(PublicApiError)
+async def public_api_error(_: Request, exc: PublicApiError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status_code, content=exc.detail)
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content=ErrorResponse(
+            error=PublicError(
+                code="INVALID_REQUEST",
+                message="The request did not match the required schema.",
+                retryable=False,
+            )
+        ).model_dump(),
+    )
+
+
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 async def health() -> HealthResponse:
     return HealthResponse(status="ok", version=app.version)
@@ -106,6 +141,12 @@ async def runtime_settings() -> RuntimeSettingsResponse:
     )
 
 
+@app.get("/api/v1/capabilities", response_model=CapabilitiesResponse, tags=["system"])
+async def capabilities() -> CapabilitiesResponse:
+    settings = get_settings()
+    return _capabilities_response(settings)
+
+
 @app.post("/api/v1/search-answer", response_model=SearchAnswerResponse, tags=["research"])
 async def search_answer(
     request: SearchAnswerRequest,
@@ -114,8 +155,7 @@ async def search_answer(
     try:
         return await service.answer(request)
     except ResearchError as exc:
-        detail = {"code": exc.code, "message": str(exc)}
-        raise HTTPException(status_code=503, detail=detail) from exc
+        raise PublicApiError(503, exc.code, str(exc), retryable=True) from exc
 
 
 @app.post("/api/v1/runs", response_model=RunCreatedResponse, status_code=202, tags=["research"])
@@ -126,7 +166,12 @@ async def create_run(
     try:
         run_id = await manager.create(request)
     except RunQueueFullError as exc:
-        raise HTTPException(status_code=429, detail={"code": "RUN_QUEUE_FULL"}) from exc
+        raise PublicApiError(
+            429,
+            "RUN_QUEUE_FULL",
+            "The run queue is full.",
+            retryable=True,
+        ) from exc
     return RunCreatedResponse(run_id=run_id, status="queued")
 
 
@@ -137,8 +182,27 @@ async def get_run(
 ) -> RunStatusResponse:
     run = await manager.repository.get_run(run_id)
     if run is None:
-        raise HTTPException(status_code=404, detail={"code": "RUN_NOT_FOUND"})
+        raise PublicApiError(404, "RUN_NOT_FOUND", "The research run does not exist.")
     return run
+
+
+@app.get("/api/v1/runs/{run_id}/result", response_model=ResearchArtifact, tags=["research"])
+async def get_run_result(
+    run_id: str,
+    manager: Annotated[RunManager, Depends(get_run_manager)],
+    include_evidence: bool = True,
+    max_evidence_items: int = Query(default=12, ge=0, le=50),
+    max_quote_chars: int = Query(default=1_000, ge=0, le=4_000),
+) -> ResearchArtifact:
+    artifact = await manager.repository.get_research_artifact(run_id)
+    if artifact is None:
+        raise PublicApiError(404, "RUN_NOT_FOUND", "The research run does not exist.")
+    return truncate_artifact(
+        artifact,
+        include_evidence=include_evidence,
+        max_evidence_items=max_evidence_items,
+        max_quote_chars=max_quote_chars,
+    )
 
 
 @app.post("/api/v1/runs/{run_id}/cancel", response_model=RunStatusResponse, tags=["research"])
@@ -148,9 +212,13 @@ async def cancel_run(
 ) -> RunStatusResponse:
     run = await manager.repository.get_run(run_id)
     if run is None:
-        raise HTTPException(status_code=404, detail={"code": "RUN_NOT_FOUND"})
+        raise PublicApiError(404, "RUN_NOT_FOUND", "The research run does not exist.")
     if not await manager.cancel(run_id):
-        raise HTTPException(status_code=409, detail={"code": "RUN_NOT_CANCELLABLE"})
+        raise PublicApiError(
+            409,
+            "RUN_NOT_CANCELLABLE",
+            "The research run can no longer be cancelled.",
+        )
     return RunStatusResponse(run_id=run_id, status="cancelling")
 
 
@@ -161,13 +229,21 @@ async def run_events(
     last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
 ) -> Response:
     if await manager.repository.get_run(run_id) is None:
-        raise HTTPException(status_code=404, detail={"code": "RUN_NOT_FOUND"})
+        raise PublicApiError(404, "RUN_NOT_FOUND", "The research run does not exist.")
     try:
         after_sequence = int(last_event_id or 0)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail={"code": "INVALID_LAST_EVENT_ID"}) from exc
+        raise PublicApiError(
+            400,
+            "INVALID_LAST_EVENT_ID",
+            "Last-Event-ID must be a non-negative integer.",
+        ) from exc
     if after_sequence < 0:
-        raise HTTPException(status_code=400, detail={"code": "INVALID_LAST_EVENT_ID"})
+        raise PublicApiError(
+            400,
+            "INVALID_LAST_EVENT_ID",
+            "Last-Event-ID must be a non-negative integer.",
+        )
     return StreamingResponse(
         _event_stream(manager, run_id, after_sequence),
         media_type="text/event-stream",
@@ -196,3 +272,25 @@ async def _event_stream(
 def _format_sse_event(event: RunEvent) -> str:
     data = json.dumps(event.data, ensure_ascii=False, separators=(",", ":"))
     return f"id: {event.sequence}\nevent: {event.event}\ndata: {data}\n\n"
+
+
+def _capabilities_response(settings: Settings) -> CapabilitiesResponse:
+    readers = ["http", "pdf", "github"]
+    if settings.enable_playwright:
+        readers.append("playwright")
+    return CapabilitiesResponse(
+        research_modes=["standard"],
+        providers=["searxng"],
+        readers=readers,
+        limits=CapabilityLimits(
+            max_search_rounds=settings.max_search_rounds,
+            max_total_queries=settings.max_total_queries,
+            max_search_results_per_query=settings.max_search_results_per_query,
+            max_fetch_pages=settings.max_fetch_pages,
+            max_total_content_chars=settings.max_total_content_chars,
+            max_active_runs=settings.max_active_runs,
+            max_queued_runs=settings.max_queued_runs,
+        ),
+        enable_embeddings=settings.enable_embeddings,
+        enable_playwright=settings.enable_playwright,
+    )
