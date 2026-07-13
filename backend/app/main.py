@@ -101,7 +101,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="GroundedSeek API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="GroundedSeek API", version="1.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],

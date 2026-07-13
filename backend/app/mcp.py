@@ -237,7 +237,7 @@ class McpProtocol:
         return {
             "protocolVersion": MCP_PROTOCOL_VERSION,
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "grounded-seek", "version": "0.1.0"},
+            "serverInfo": {"name": "grounded-seek", "version": "1.1.0"},
         }
 
     @staticmethod
