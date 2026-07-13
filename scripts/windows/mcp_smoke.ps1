@@ -1,9 +1,12 @@
 $ErrorActionPreference = "Stop"
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$python = Join-Path $root "backend\.venv\Scripts\python.exe"
-if (-not (Test-Path $python)) {
-    throw "Missing virtual environment Python: $python"
+$python = $env:GROUNDED_SEEK_PYTHON
+if (-not $python) {
+    $python = Join-Path $root "backend\.venv\Scripts\python.exe"
+}
+if (-not (Get-Command $python -ErrorAction SilentlyContinue)) {
+    throw "Missing GroundedSeek Python interpreter: $python"
 }
 
 $requests = @(

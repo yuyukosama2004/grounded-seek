@@ -2,10 +2,10 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-python="$root/backend/.venv/bin/python"
+python=${GROUNDED_SEEK_PYTHON:-"$root/backend/.venv/bin/python"}
 
-if [ ! -x "$python" ]; then
-  echo "Missing virtual environment Python: $python" >&2
+if ! command -v "$python" >/dev/null 2>&1; then
+  echo "Missing GroundedSeek Python interpreter: $python" >&2
   exit 1
 fi
 
