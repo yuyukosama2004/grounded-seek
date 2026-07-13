@@ -183,7 +183,21 @@ async def get_run(
     run = await manager.repository.get_run(run_id)
     if run is None:
         raise PublicApiError(404, "RUN_NOT_FOUND", "The research run does not exist.")
-    return run
+    events = await manager.repository.list_events(run_id)
+    current_step = next(
+        (
+            str(event.data["node"])
+            for event in reversed(events)
+            if event.event == "run.step" and "node" in event.data
+        ),
+        None,
+    )
+    return run.model_copy(
+        update={
+            "current_step": current_step,
+            "latest_event_sequence": events[-1].sequence if events else 0,
+        }
+    )
 
 
 @app.get("/api/v1/runs/{run_id}/result", response_model=ResearchArtifact, tags=["research"])
