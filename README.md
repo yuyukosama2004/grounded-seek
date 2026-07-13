@@ -4,6 +4,9 @@ GroundedSeek is a local-first, evidence-backed web research service. It has a
 FastAPI interface, a browser workbench, and a local stdio MCP server for coding
 Harnesses such as Codex and Claude Code.
 
+Current release: **v1.1.0**. It adds versioned Research Artifacts, local
+Projects and history, JSON/Markdown exports, and a local-only MCP interface.
+
 The MCP server only talks to the local API on `127.0.0.1:8000`; it does not
 read a Harness workspace, execute shell commands, expose secrets, or create a
 second research queue.
@@ -89,3 +92,12 @@ python -m pip install -e ".[test]"
 python -m ruff check .
 python -m pytest
 ```
+
+## Upgrade and rollback
+
+The SQLite migration runner upgrades an existing database in place when the API
+starts. It preserves existing Runs, Sources, DocumentVersions, and Evidence;
+v1.1 adds nullable Project association only. Back up the SQLite database before
+an upgrade if you need to roll back the application binary. A rollback to the
+previous binary leaves the added Project table and nullable column unused, but
+does not remove research data.
