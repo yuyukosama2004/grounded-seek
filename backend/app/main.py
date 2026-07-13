@@ -6,6 +6,7 @@ from functools import lru_cache
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -22,6 +23,7 @@ from app.schemas import (
     RunCreatedResponse,
     RunEvent,
     RunStatusResponse,
+    RuntimeSettingsResponse,
     SearchAnswerRequest,
     SearchAnswerResponse,
 )
@@ -79,11 +81,29 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="GroundedSeek API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 async def health() -> HealthResponse:
     return HealthResponse(status="ok", version=app.version)
+
+
+@app.get("/api/v1/settings", response_model=RuntimeSettingsResponse, tags=["system"])
+async def runtime_settings() -> RuntimeSettingsResponse:
+    settings = get_settings()
+    return RuntimeSettingsResponse(
+        search_provider="SearXNG",
+        ollama_chat_model=settings.ollama_chat_model,
+        ollama_embedding_model=settings.ollama_embedding_model,
+        enable_embeddings=settings.enable_embeddings,
+        enable_playwright=settings.enable_playwright,
+    )
 
 
 @app.post("/api/v1/search-answer", response_model=SearchAnswerResponse, tags=["research"])

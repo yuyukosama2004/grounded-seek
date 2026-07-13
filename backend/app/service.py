@@ -14,6 +14,7 @@ from app.readers.http_reader import HttpReader, ReaderError
 from app.readers.safe_url import URLBlockedError
 from app.retrieval import rank_evidence, tokenize
 from app.schemas import (
+    CitationPreview,
     PageDocument,
     SearchAnswerRequest,
     SearchAnswerResponse,
@@ -231,6 +232,9 @@ def _source_cards(evidence) -> list[SourceCard]:
             SourceCard(source_id=item.source_id, title=item.title, url=item.url, evidence_ids=[]),
         )
         source.evidence_ids.append(item.evidence_id)
+        source.citations.append(
+            CitationPreview(evidence_id=item.evidence_id, quote=item.quote)
+        )
     return list(sources.values())
 
 

@@ -30,6 +30,7 @@ cache/
 # Frontend
 node_modules/
 dist/
+*.tsbuildinfo
 
 # Playwright
 test-results/
