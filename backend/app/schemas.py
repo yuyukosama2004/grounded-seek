@@ -68,6 +68,8 @@ class RunStatusResponse(BaseModel):
     answer: str | None = None
     warnings: list[str] = Field(default_factory=list)
     sources: list[SourceCard] = Field(default_factory=list)
+    current_step: str | None = None
+    latest_event_sequence: int = 0
 
 
 class RunCreatedResponse(BaseModel):
