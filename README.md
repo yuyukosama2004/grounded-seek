@@ -4,14 +4,20 @@ GroundedSeek is a local-first, evidence-backed web research service. It has a
 FastAPI interface, a browser workbench, and a local stdio MCP server for coding
 Harnesses such as Codex and Claude Code.
 
-Current release: **v1.1.0**. It adds versioned Research Artifacts, local
-Projects and history, JSON/Markdown exports, and a local-only MCP interface.
+Current release: [**v1.1.0**](https://github.com/yuyukosama2004/grounded-seek/releases/tag/v1.1.0).
+It adds versioned Research Artifacts, local Projects and history, JSON/Markdown
+exports, and a local-only MCP interface.
 
 The MCP server only talks to the local API on `127.0.0.1:8000`; it does not
 read a Harness workspace, execute shell commands, expose secrets, or create a
 second research queue.
 
 ## Start locally
+
+Create local configuration from `backend/.env.example` before starting. All
+entrypoints load `backend/.env` regardless of the directory from which they are
+invoked. If a trusted local proxy resolves public hosts to fake IPs, set
+`TRUSTED_PROXY_FAKE_IP_CIDR` there.
 
 Windows PowerShell:
 
@@ -23,7 +29,7 @@ Windows PowerShell:
 Ubuntu / Debian:
 
 ```bash
-./scripts/linux/bootstrap.sh
+bash scripts/linux/bootstrap.sh
 ./backend/.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
 
