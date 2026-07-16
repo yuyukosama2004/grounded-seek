@@ -99,6 +99,19 @@ python -m ruff check .
 python -m pytest
 ```
 
+## Offline quality evaluation
+
+The project-local Eval42 validation runs 15 candidate cases through the existing Run and
+Research Artifact API with frozen search, page, and Ollama fixtures:
+
+```text
+cd backend
+python -m evals.groundedseek --config evals/config/groundedseek.fixture.json
+```
+
+See `backend/evals/README.md` for metrics, live mode, fixture governance, and the pending owner
+review boundary.
+
 ## Upgrade and rollback
 
 The SQLite migration runner upgrades an existing database in place when the API

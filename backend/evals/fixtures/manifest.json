@@ -1,0 +1,9 @@
+{
+  "schema_version": "1",
+  "fixture": "groundedseek_frozen.json",
+  "sha256": "a04e491f3c226b986011bfa095502e24ed3b1859efb2c7ecd4c9b6a14021235c",
+  "source_dataset": "tests/eval/questions.jsonl",
+  "source_revision": "bfb0be00b400a242bb9f9ba1202e7fa6cefc2bc5",
+  "status": "candidate-owner-review",
+  "capture_method": "Frozen search hits, short authored HTML summaries based on linked official documentation, deterministic Ollama query and answer outputs, and direct unsafe URLs for security cases. No full web pages are redistributed."
+}

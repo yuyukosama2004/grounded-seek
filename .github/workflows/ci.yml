@@ -45,6 +45,17 @@ jobs:
       - run: python -m pip install -e ".[test]" --constraint requirements.lock
       - run: python -m ruff check .
       - run: python -m pytest
+      - run: python -m evals.groundedseek --config evals/config/groundedseek.fixture.json
+        env:
+          GIT_SHA: ${{ github.sha }}
+      - name: Upload Eval42 report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval42-groundedseek-${{ matrix.os }}-${{ github.sha }}
+          path: backend/evals/reports/
+          if-no-files-found: ignore
+          retention-days: 14
       - if: runner.os == 'Windows'
         run: ..\scripts\windows\mcp_smoke.ps1
         env:
@@ -71,6 +82,9 @@ jobs:
       - run: python -m pip install -e ".[test]" --constraint requirements.lock
       - run: python -m ruff check .
       - run: python -m pytest
+      - run: python -m evals.groundedseek --config evals/config/groundedseek.fixture.json
+        env:
+          GIT_SHA: ${{ github.sha }}
       - run: ../scripts/linux/mcp_smoke.sh
         env:
           GROUNDED_SEEK_PYTHON: python

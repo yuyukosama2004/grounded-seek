@@ -1,0 +1,37 @@
+{
+  "schema_version": "1",
+  "project": {
+    "name": "grounded-seek",
+    "revision": "${GIT_SHA:-fixture}"
+  },
+  "dataset": {
+    "path": "evals/datasets/groundedseek_gold.pending.jsonl"
+  },
+  "adapter": {
+    "type": "http",
+    "base_url": "fixture://evals/fixtures/groundedseek_frozen.json",
+    "endpoint": "/api/v1/runs",
+    "timeout_seconds": 10
+  },
+  "execution_policy": {
+    "min_completion_rate": 1.0,
+    "retries": 0,
+    "max_retryable_error_rate": 0.0
+  },
+  "metrics": [
+    {"type": "source_domain_pass_rate"},
+    {"type": "evidence_recall"},
+    {"type": "citation_validity"},
+    {"type": "expected_outcome_pass_rate"}
+  ],
+  "gates": [
+    {"metric": "source_domain_pass_rate", "min": 1.0},
+    {"metric": "evidence_recall", "min": 1.0},
+    {"metric": "citation_validity", "min": 1.0},
+    {"metric": "expected_outcome_pass_rate", "min": 1.0}
+  ],
+  "report": {
+    "formats": ["json", "markdown"],
+    "output_dir": "evals/reports"
+  }
+}
