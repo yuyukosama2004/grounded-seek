@@ -26,6 +26,7 @@ data/
 *.sqlite3
 logs/
 cache/
+backend/evals/reports/
 
 # Frontend
 node_modules/
