@@ -1,5 +1,7 @@
 # GroundedSeek
 
+> Portfolio case study: [execute42 / GroundedSeek](https://www.execute42.top/en/projects/grounded-seek/)
+
 GroundedSeek is a local-first, evidence-backed web research service. It has a
 FastAPI interface, a browser workbench, and a local stdio MCP server for coding
 Harnesses such as Codex and Claude Code.
