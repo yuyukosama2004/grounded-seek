@@ -1,5 +1,8 @@
 # GroundedSeek
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/yuyukosama2004/grounded-seek/actions/workflows/ci.yml/badge.svg)](https://github.com/yuyukosama2004/grounded-seek/actions/workflows/ci.yml)
+
 > Portfolio case study: [execute42 / GroundedSeek](https://www.execute42.top/en/projects/grounded-seek/)
 
 GroundedSeek is a local-first, evidence-backed web research service. It has a

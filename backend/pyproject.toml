@@ -8,6 +8,7 @@ version = "1.1.0"
 description = "A local-first web research agent with verifiable citations."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
+license = { text = "MIT" }
 dependencies = [
   "aiosqlite>=0.21,<1",
   "fastapi>=0.115,<1",
