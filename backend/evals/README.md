@@ -26,8 +26,8 @@ The 15-case candidate set contains:
 
 `accepted_domains`, evidence matchers, and expected outcomes remain scoring-only fields and are
 never sent to GroundedSeek. The cases retain their original IDs from
-`tests/eval/questions.jsonl`, but owner label review is still pending; the fixture is a candidate
-Gold Set rather than a claim of independently verified answer quality.
+`tests/eval/questions.jsonl`, and owner label review was completed on 2026-08-06 by
+`yuyukosama2004`; the fixture is now the Gold Set.
 
 To run against a live local service:
 

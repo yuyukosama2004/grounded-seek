@@ -11,7 +11,7 @@ from evals.groundedseek.models import CaseResult, DatasetCase
 from evals.groundedseek.runner import run
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-DATASET_PATH = BACKEND_ROOT / "evals" / "datasets" / "groundedseek_gold.pending.jsonl"
+DATASET_PATH = BACKEND_ROOT / "evals" / "datasets" / "groundedseek_gold.jsonl"
 FIXTURE_PATH = BACKEND_ROOT / "evals" / "fixtures" / "groundedseek_frozen.json"
 FIXTURE_MANIFEST_PATH = BACKEND_ROOT / "evals" / "fixtures" / "manifest.json"
 
