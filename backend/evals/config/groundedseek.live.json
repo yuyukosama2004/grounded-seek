@@ -5,7 +5,7 @@
     "revision": "${GIT_SHA:-local}"
   },
   "dataset": {
-    "path": "evals/datasets/groundedseek_gold.pending.jsonl"
+    "path": "evals/datasets/groundedseek_gold.jsonl"
   },
   "adapter": {
     "type": "http",
